@@ -51,7 +51,6 @@ function emitToUser(username, event, payload) {
 function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-const { RtcTokenBuilder, RtcRole } = require('agora-token');
 const webpush = require('web-push');
 webpush.setVapidDetails(
     'mailto:chatrooms@app.com',
@@ -466,39 +465,6 @@ app.post("/upload", upload.single("image"), async (req, res) => {
     }
 });
 
-app.get('/get-agora-token', (req, res) => {
-    if (!req.session.username) return res.status(401).json({ error: 'Unauthorized' });
-    const channelName = (req.query.channel || "").trim();
-    const uid = (req.query.uid || req.session.username || "").trim();
-
-    if (!channelName) {
-        return res.status(400).json({ error: 'Channel name is required' });
-    }
-
-    const appId = 'affd93b1f9d84aa99e304aabe79347e4';
-    const appCertificate = 'cb826790b03e45f79a1c727825c575d3';
-    const role = RtcRole.PUBLISHER;
-
-    // agora-token v2 (AccessToken2) expects duration in seconds for both tokenExpire and privilegeExpire
-    const expirationTimeInSeconds = 7200;
-
-    const token = RtcTokenBuilder.buildTokenWithUserAccount(
-        appId,
-        appCertificate,
-        channelName,
-        uid,
-        role,
-        expirationTimeInSeconds,
-        expirationTimeInSeconds
-    );
-
-    if (!token) {
-        return res.status(500).json({ error: 'Failed to generate Agora token' });
-    }
-
-    return res.json({ token });
-});
-
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
     if (!req.session.username) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
@@ -631,13 +597,53 @@ io.on("connection", (socket) => {
         if (!to || !room) return;
         const caller = getSocketUsername() || from;
         if (!(await areInClique(caller, to))) return;
+        if (!isUserOnline(to)) {
+            socket.emit("call-unavailable", { to, reason: "User is offline" });
+            return;
+        }
         emitToUser(to, "call-invite", { from: caller, room });
     });
 
-    socket.on("call-reject", ({ to, from, room }) => {
+    socket.on("call-accept", async ({ to, from, room }) => {
+        if (!to || !room) return;
+        const accepter = getSocketUsername() || from;
+        if (!(await areInClique(accepter, to))) return;
+        emitToUser(to, "call-accepted", { from: accepter, room });
+    });
+
+    socket.on("call-reject", async ({ to, from, room }) => {
         if (!to) return;
         const rejecter = getSocketUsername() || from;
+        if (!(await areInClique(rejecter, to))) return;
         emitToUser(to, "call-rejected", { from: rejecter, room });
+    });
+
+    socket.on("call-end", async ({ to, from, room }) => {
+        if (!to) return;
+        const ender = getSocketUsername() || from;
+        if (!(await areInClique(ender, to))) return;
+        emitToUser(to, "call-ended", { from: ender, room });
+    });
+
+    socket.on("webrtc-offer", async ({ to, offer, room }) => {
+        if (!to || !offer) return;
+        const from = getSocketUsername();
+        if (!from || !(await areInClique(from, to))) return;
+        emitToUser(to, "webrtc-offer", { from, offer, room });
+    });
+
+    socket.on("webrtc-answer", async ({ to, answer, room }) => {
+        if (!to || !answer) return;
+        const from = getSocketUsername();
+        if (!from || !(await areInClique(from, to))) return;
+        emitToUser(to, "webrtc-answer", { from, answer, room });
+    });
+
+    socket.on("webrtc-ice-candidate", async ({ to, candidate, room }) => {
+        if (!to || !candidate) return;
+        const from = getSocketUsername();
+        if (!from || !(await areInClique(from, to))) return;
+        emitToUser(to, "webrtc-ice-candidate", { from, candidate, room });
     });
 
     socket.on("userOnline", async (username) => {

@@ -77,7 +77,7 @@
                 </div>
             </div>
             <div id="chatHeaderRight">
-                <button class="headerBtn" onclick="startAgoraCall()" title="Video Call">
+                <button class="headerBtn" onclick="startVideoCall()" title="Video Call">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
 </button>
             </div>
@@ -115,10 +115,10 @@
         <div id="callAvatar">👤</div>
         <div id="callText">Incoming call...</div>
         <div id="callPopupBtns">
-            <button class="rejectBtn" onclick="rejectAgoraCall()">
+            <button class="rejectBtn" onclick="rejectVideoCall()">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/></svg>
             </button>
-            <button class="acceptBtn" onclick="acceptAgoraCall()">
+            <button class="acceptBtn" onclick="acceptVideoCall()">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/></svg>
 </button>
         </div>
@@ -159,7 +159,7 @@
            <button id="screenShareBtn" onclick="toggleScreenShare()" class="control-btn share-btn" title="Share Screen">
               <i class="fas fa-desktop"></i>
            </button>
-           <button onclick="leaveAgoraCall()" class="control-btn end-btn" title="End Call">
+           <button onclick="endVideoCall(true)" class="control-btn end-btn" title="End Call">
               <i class="fas fa-phone-slash"></i>
            </button>
         </div>
@@ -193,7 +193,6 @@
 <div id="toast"></div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.22.0.js"></script>
 
 <script>
 const socket = io();
@@ -206,13 +205,17 @@ let lastDateLabel = "";
 let unreadCounts = {};
 let onlineUsers = [];
 let lastSeenData = {};
-let localTracks = { videoTrack: null, audioTrack: null };
-let remoteUsers = {};
-let pendingAgoraRoom = null;
+let peerConnection = null;
+let localStream = null;
+let remoteStream = null;
+let screenStream = null;
+let pendingCallRoom = null;
 let pendingCallFrom = null;
+let activeCallPeer = null;
+let activeCallRoom = null;
+let iceCandidateQueue = [];
 let isMuted = false;
 let isVideoMuted = false;
-let screenTrack = null;
 let replyingTo = null;
 let toastTimer = null;
 let isRemoteTyping = false;
@@ -885,146 +888,289 @@ document.getElementById("imageInput").addEventListener("change", async function 
     this.value = "";
 });
 
-const agoraClient = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
-const AGORA_APP_ID = "affd93b1f9d84aa99e304aabe79347e4"; 
+// ── NATIVE WEBRTC VIDEO CALLS (FREE, NO AGORA) ──
+const RTC_CONFIG = {
+    iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun2.l.google.com:19302" }
+    ]
+};
 
-async function startAgoraCall() {
-    if (!isDM || !dmTarget) { showToast("Open a DM first"); return; }
-    
+function ensureVideoTile(id, label, stream, isLocal) {
+    const container = document.getElementById("video-streams");
+    let tile = document.getElementById(id);
+    if (!tile) {
+        tile = document.createElement("div");
+        tile.id = id;
+        tile.className = "video-tile";
+        tile.addEventListener("click", toggleVideoZoom);
+        const video = document.createElement("video");
+        video.autoplay = true;
+        video.playsInline = true;
+        video.muted = Boolean(isLocal);
+        if (isLocal) video.className = "local-cam";
+        const tag = document.createElement("div");
+        tag.className = "video-tile-label";
+        tag.innerText = label;
+        tile.appendChild(video);
+        tile.appendChild(tag);
+        container.appendChild(tile);
+    }
+    const videoEl = tile.querySelector("video");
+    if (videoEl && stream && videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+        videoEl.play().catch(() => {});
+    }
+    return tile;
+}
+
+async function getLocalMedia() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Camera/mic not supported in this browser (requires HTTPS)");
+    }
+    try {
+        return await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user" },
+            audio: true
+        });
+    } catch (err) {
+        // Fallback to audio-only if camera is unavailable
+        try {
+            const audioOnly = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+            showToast("Camera unavailable — joined with audio only");
+            isVideoMuted = true;
+            document.querySelector("#videoBtn i").className = "fas fa-video-slash";
+            document.getElementById("videoBtn").classList.add("btn-disabled-active");
+            return audioOnly;
+        } catch (audioErr) {
+            throw err;
+        }
+    }
+}
+
+function createPeerConnection(peerUsername, room) {
+    if (peerConnection) {
+        try { peerConnection.close(); } catch (e) {}
+    }
+    iceCandidateQueue = [];
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+
+    if (localStream) {
+        localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    }
+
+    pc.onicecandidate = (event) => {
+        if (event.candidate) {
+            socket.emit("webrtc-ice-candidate", {
+                to: peerUsername,
+                candidate: event.candidate,
+                room
+            });
+        }
+    };
+
+    pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+            remoteStream = event.streams[0];
+        } else {
+            if (!remoteStream) remoteStream = new MediaStream();
+            remoteStream.addTrack(event.track);
+        }
+        ensureVideoTile("tile-remote", peerUsername, remoteStream, false);
+        document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
+    };
+
+    pc.onconnectionstatechange = () => {
+        if (!peerConnection) return;
+        const state = pc.connectionState;
+        if (state === "connected") {
+            document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
+        } else if (state === "failed") {
+            showToast("Call connection lost");
+            endVideoCall(true, "Call connection failed");
+        }
+    };
+
+    peerConnection = pc;
+    return pc;
+}
+
+async function flushIceCandidates() {
+    if (!peerConnection || !peerConnection.remoteDescription) return;
+    while (iceCandidateQueue.length > 0) {
+        const candidate = iceCandidateQueue.shift();
+        try {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (err) {
+            console.error("ICE candidate error:", err);
+        }
+    }
+}
+
+async function startVideoCall() {
+    if (!isDM || !dmTarget) { showToast("Open a Clique chat first"); return; }
+    if (activeCallPeer) { showToast("You are already in a call"); return; }
+
     const roomName = ["chatapp", username, dmTarget].sort().join("-");
-    
-    socket.emit("call-invite", { to: dmTarget, from: username, room: roomName });
-    showToast("Call started — waiting for " + dmTarget);
-    
-    await joinAgoraRoom(roomName);
+    activeCallPeer = dmTarget;
+    activeCallRoom = roomName;
+
+    try {
+        document.getElementById("videoModal").style.display = "flex";
+        document.getElementById("videoCallTitle").innerText = `Calling ${dmTarget}...`;
+        localStream = await getLocalMedia();
+        ensureVideoTile("tile-local", "You", localStream, true);
+        socket.emit("call-invite", { to: dmTarget, from: username, room: roomName });
+        showToast("Calling " + dmTarget + "...");
+    } catch (err) {
+        console.error("Camera/mic error:", err);
+        endVideoCall(false, "Allow camera & mic permission to call");
+    }
 }
 
 socket.on("call-invite", ({ from, room }) => {
-    pendingAgoraRoom = room;
+    if (activeCallPeer) {
+        socket.emit("call-reject", { to: from, from: username, room });
+        return;
+    }
+    pendingCallRoom = room;
     pendingCallFrom = from;
     document.getElementById("callText").innerText = `📞 ${from} is calling...`;
     document.getElementById("callPopup").style.display = "flex";
 });
 
+socket.on("call-unavailable", ({ to, reason }) => {
+    endVideoCall(false, `${to} is offline`);
+});
+
 socket.on("call-rejected", ({ from }) => {
-    if (Object.keys(remoteUsers).length === 0) {
-        leaveAgoraCall(`${from} declined the call`);
-    } else {
-        showToast(`${from} declined the call`);
+    endVideoCall(false, `${from} declined the call`);
+});
+
+socket.on("call-ended", ({ from }) => {
+    endVideoCall(false, `${from} ended the call`);
+});
+
+socket.on("call-accepted", async ({ from, room }) => {
+    if (!activeCallPeer || activeCallPeer !== from) return;
+    try {
+        document.getElementById("videoCallTitle").innerText = `Connecting to ${from}...`;
+        const pc = createPeerConnection(from, room);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit("webrtc-offer", { to: from, offer, room });
+    } catch (err) {
+        console.error("Offer error:", err);
+        endVideoCall(true, "Failed to start call");
     }
 });
 
-function rejectAgoraCall() {
+socket.on("webrtc-offer", async ({ from, offer, room }) => {
+    try {
+        activeCallPeer = from;
+        activeCallRoom = room;
+        const pc = createPeerConnection(from, room);
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        await flushIceCandidates();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit("webrtc-answer", { to: from, answer, room });
+    } catch (err) {
+        console.error("Answer error:", err);
+        endVideoCall(true, "Failed to connect call");
+    }
+});
+
+socket.on("webrtc-answer", async ({ answer }) => {
+    if (!peerConnection) return;
+    try {
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+        await flushIceCandidates();
+    } catch (err) {
+        console.error("Set remote answer error:", err);
+    }
+});
+
+socket.on("webrtc-ice-candidate", async ({ candidate }) => {
+    if (!candidate) return;
+    if (peerConnection && peerConnection.remoteDescription) {
+        try {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (err) {
+            console.error("Add ICE candidate error:", err);
+        }
+    } else {
+        iceCandidateQueue.push(candidate);
+    }
+});
+
+function rejectVideoCall() {
     document.getElementById("callPopup").style.display = "none";
     if (pendingCallFrom) {
-        socket.emit("call-reject", { to: pendingCallFrom, from: username, room: pendingAgoraRoom });
+        socket.emit("call-reject", { to: pendingCallFrom, from: username, room: pendingCallRoom });
     }
-    pendingAgoraRoom = null;
+    pendingCallRoom = null;
     pendingCallFrom = null;
 }
 
-async function acceptAgoraCall() {
+async function acceptVideoCall() {
     document.getElementById("callPopup").style.display = "none";
-    const roomToJoin = pendingAgoraRoom;
+    const caller = pendingCallFrom;
+    const room = pendingCallRoom;
     pendingCallFrom = null;
-    if (roomToJoin) {
-        await joinAgoraRoom(roomToJoin);
-    }
-}
+    pendingCallRoom = null;
+    if (!caller || !room) return;
 
-async function joinAgoraRoom(roomName) {
+    activeCallPeer = caller;
+    activeCallRoom = room;
+
     try {
         document.getElementById("videoModal").style.display = "flex";
-        document.getElementById("videoCallTitle").innerText = `In Call: ${roomName.replace("chatapp-", "")}`;
-
-        const response = await fetch(`/get-agora-token?channel=${encodeURIComponent(roomName)}&uid=${encodeURIComponent(username)}`);
-        const data = await response.json();
-        if (!data.token) throw new Error(data.error || "Missing Agora token");
-
-        await agoraClient.join(AGORA_APP_ID, roomName, data.token, username);
-
-        localTracks.audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
-        localTracks.videoTrack = await AgoraRTC.createCameraVideoTrack();
-
-        const localPlayer = document.createElement("div");
-        localPlayer.id = `user-${username}`;
-        localPlayer.className = "video-tile";
-        localPlayer.addEventListener("click", toggleVideoZoom);
-        document.getElementById("video-streams").appendChild(localPlayer);
-
-        localTracks.videoTrack.play(localPlayer.id);
-
-        await agoraClient.publish([localTracks.audioTrack, localTracks.videoTrack]);
-
+        document.getElementById("videoCallTitle").innerText = `Connecting to ${caller}...`;
+        localStream = await getLocalMedia();
+        ensureVideoTile("tile-local", "You", localStream, true);
+        socket.emit("call-accept", { to: caller, from: username, room });
     } catch (err) {
-        console.error("Agora join breakdown:", err);
-        await leaveAgoraCall("Failed to connect to video feed");
+        console.error("Accept camera/mic error:", err);
+        socket.emit("call-reject", { to: caller, from: username, room });
+        endVideoCall(false, "Allow camera & mic permission to answer");
     }
 }
 
-agoraClient.on("user-published", async (user, mediaType) => {
-    await agoraClient.subscribe(user, mediaType);
-    remoteUsers[user.uid] = user;
+function endVideoCall(notifyPeer = true, toastMessage = "Call ended") {
+    const peerToNotify = activeCallPeer;
+    const roomToNotify = activeCallRoom;
 
-    if (mediaType === "video") {
-        let remotePlayer = document.getElementById(`user-${user.uid}`);
-        if (!remotePlayer) {
-            remotePlayer = document.createElement("div");
-            remotePlayer.id = `user-${user.uid}`;
-            remotePlayer.className = "video-tile";
-            remotePlayer.addEventListener("click", toggleVideoZoom);
-            document.getElementById("video-streams").appendChild(remotePlayer);
-        }
-        user.videoTrack.play(remotePlayer.id);
+    if (notifyPeer && peerToNotify) {
+        socket.emit("call-end", { to: peerToNotify, from: username, room: roomToNotify });
     }
 
-    if (mediaType === "audio") {
-        user.audioTrack.play();
+    if (screenStream) {
+        screenStream.getTracks().forEach(t => t.stop());
+        screenStream = null;
     }
-});
-
-agoraClient.on("user-unpublished", (user, mediaType) => {
-    if (mediaType === "video") {
-        const remotePlayer = document.getElementById(`user-${user.uid}`);
-        if (remotePlayer) remotePlayer.remove();
+    if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+        localStream = null;
     }
-});
-
-agoraClient.on("user-left", (user) => {
-    const remotePlayer = document.getElementById(`user-${user.uid}`);
-    if (remotePlayer) remotePlayer.remove();
-    delete remoteUsers[user.uid];
-});
-
-async function leaveAgoraCall(toastMessage = "Call ended") {
-    for (let trackName in localTracks) {
-        if (localTracks[trackName]) {
-            localTracks[trackName].stop();
-            localTracks[trackName].close();
-            localTracks[trackName] = null;
-        }
+    if (peerConnection) {
+        try { peerConnection.close(); } catch (e) {}
+        peerConnection = null;
     }
 
-    if (screenTrack) {
-        screenTrack.close();
-        screenTrack = null;
-    }
-
-    try {
-        if (agoraClient.connectionState !== "DISCONNECTED") {
-            await agoraClient.leave();
-        }
-    } catch (err) {
-        console.error("Agora leave error:", err);
-    }
+    remoteStream = null;
+    activeCallPeer = null;
+    activeCallRoom = null;
+    pendingCallRoom = null;
+    pendingCallFrom = null;
+    iceCandidateQueue = [];
+    isMuted = false;
+    isVideoMuted = false;
 
     document.getElementById("video-streams").innerHTML = "";
     document.getElementById("videoModal").style.display = "none";
-    remoteUsers = {};
-    pendingAgoraRoom = null;
-    pendingCallFrom = null;
-    isMuted = false;
-    isVideoMuted = false;
+    document.getElementById("callPopup").style.display = "none";
 
     document.querySelector("#muteBtn i").className = "fas fa-microphone";
     document.getElementById("muteBtn").classList.remove("btn-disabled-active");
@@ -1039,88 +1185,101 @@ async function leaveAgoraCall(toastMessage = "Call ended") {
 
 // --- Native Control Features ---
 
-async function toggleAudio() {
-    if (!localTracks.audioTrack) return; 
-    
-    isMuted = !isMuted; 
-    await localTracks.audioTrack.setEnabled(!isMuted);
-    
+function toggleAudio() {
+    if (!localStream) return;
+    isMuted = !isMuted;
+    localStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
+
     const muteBtn = document.getElementById("muteBtn");
     const muteIcon = muteBtn.querySelector("i");
-    
     if (isMuted) {
-        muteIcon.className = "fas fa-microphone-slash"; 
-        muteBtn.classList.add("btn-disabled-active");   
+        muteIcon.className = "fas fa-microphone-slash";
+        muteBtn.classList.add("btn-disabled-active");
     } else {
-        muteIcon.className = "fas fa-microphone";       
-        muteBtn.classList.remove("btn-disabled-active"); 
+        muteIcon.className = "fas fa-microphone";
+        muteBtn.classList.remove("btn-disabled-active");
     }
 }
 
-async function toggleVideo() {
-    if (!localTracks.videoTrack) return; 
-    
+function toggleVideo() {
+    if (!localStream) return;
+    const videoTracks = localStream.getVideoTracks();
+    if (videoTracks.length === 0) {
+        showToast("No camera available");
+        return;
+    }
     isVideoMuted = !isVideoMuted;
-    await localTracks.videoTrack.setEnabled(!isVideoMuted);
-    
+    videoTracks.forEach(t => { t.enabled = !isVideoMuted; });
+
     const videoBtn = document.getElementById("videoBtn");
     const videoIcon = videoBtn.querySelector("i");
-    
     if (isVideoMuted) {
-        videoIcon.className = "fas fa-video-slash";     
-        videoBtn.classList.add("btn-disabled-active");    
+        videoIcon.className = "fas fa-video-slash";
+        videoBtn.classList.add("btn-disabled-active");
     } else {
-        videoIcon.className = "fas fa-video";           
-        videoBtn.classList.remove("btn-disabled-active"); 
+        videoIcon.className = "fas fa-video";
+        videoBtn.classList.remove("btn-disabled-active");
     }
 }
 
 async function toggleScreenShare() {
     const shareBtn = document.getElementById("screenShareBtn");
     const shareIcon = shareBtn.querySelector("i");
-    
-    if (screenTrack) {
-        stopScreenShare();
-        shareIcon.className = "fas fa-desktop";
-        shareBtn.classList.remove("btn-disabled-active");
+
+    if (screenStream) {
+        await stopScreenShare();
+        return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        showToast("Screen sharing is not supported on this device");
         return;
     }
 
     try {
-        screenTrack = await AgoraRTC.createScreenVideoTrack({ optimizationMode: "detail" });
+        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        const screenTrack = screenStream.getVideoTracks()[0];
 
-        await agoraClient.unpublish(localTracks.videoTrack);
-        await agoraClient.publish(screenTrack);
-        screenTrack.play(`user-${username}`);
+        if (peerConnection) {
+            const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
+            if (sender) await sender.replaceTrack(screenTrack);
+        }
 
-        shareIcon.className = "fas fa-stop"; 
+        const localTileVideo = document.querySelector("#tile-local video");
+        if (localTileVideo) {
+            localTileVideo.srcObject = screenStream;
+            localTileVideo.classList.remove("local-cam");
+        }
+
+        shareIcon.className = "fas fa-stop";
         shareBtn.classList.add("btn-disabled-active");
 
-        screenTrack.on("track-ended", () => {
+        screenTrack.onended = () => {
             stopScreenShare();
-            shareIcon.className = "fas fa-desktop";
-            shareBtn.classList.remove("btn-disabled-active");
-        });
-
+        };
     } catch (err) {
-        console.error("Screen share was cancelled or failed:", err);
+        console.error("Screen share cancelled or failed:", err);
     }
 }
 
 async function stopScreenShare() {
-    if (screenTrack) {
-        screenTrack.close();
-        await agoraClient.unpublish(screenTrack);
-        screenTrack = null;
+    if (!screenStream) return;
+    screenStream.getTracks().forEach(t => t.stop());
+    screenStream = null;
 
-        if (localTracks.videoTrack) {
-            await localTracks.videoTrack.setEnabled(!isVideoMuted);
-            if (!isVideoMuted) {
-                await agoraClient.publish(localTracks.videoTrack);
-                localTracks.videoTrack.play(`user-${username}`);
-            }
-        }
+    const camTrack = localStream?.getVideoTracks()[0];
+    if (peerConnection && camTrack) {
+        const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
+        if (sender) await sender.replaceTrack(camTrack);
     }
+
+    const localTileVideo = document.querySelector("#tile-local video");
+    if (localTileVideo && localStream) {
+        localTileVideo.srcObject = localStream;
+        localTileVideo.classList.add("local-cam");
+    }
+
+    document.querySelector("#screenShareBtn i").className = "fas fa-desktop";
+    document.getElementById("screenShareBtn").classList.remove("btn-disabled-active");
 }
 
 function toggleVideoZoom(event) {
