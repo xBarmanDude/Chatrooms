@@ -11,7 +11,46 @@ const MongoStore = require("connect-mongo");
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
-const userSocketMap = new Map();
+const userSocketMap = new Map(); // username -> Set<socketId>
+const onlineUsers = new Map();   // socketId -> username
+
+function addUserSocket(username, socketId) {
+    if (!userSocketMap.has(username)) userSocketMap.set(username, new Set());
+    userSocketMap.get(username).add(socketId);
+    onlineUsers.set(socketId, username);
+}
+
+function removeUserSocket(socketId) {
+    const username = onlineUsers.get(socketId);
+    if (!username) return { username: null, wentOffline: false };
+    onlineUsers.delete(socketId);
+    const sockets = userSocketMap.get(username);
+    if (sockets) {
+        sockets.delete(socketId);
+        if (sockets.size === 0) {
+            userSocketMap.delete(username);
+            return { username, wentOffline: true };
+        }
+    }
+    return { username, wentOffline: false };
+}
+
+function isUserOnline(username) {
+    const sockets = userSocketMap.get(username);
+    return Boolean(sockets && sockets.size > 0);
+}
+
+function emitToUser(username, event, payload) {
+    const sockets = userSocketMap.get(username);
+    if (!sockets) return;
+    for (const sid of sockets) {
+        io.to(sid).emit(event, payload);
+    }
+}
+
+function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 const { RtcTokenBuilder, RtcRole } = require('agora-token');
 const webpush = require('web-push');
 webpush.setVapidDetails(
@@ -20,7 +59,9 @@ webpush.setVapidDetails(
     'OjV_FojsHyiWNHkdH32YKGZTcoak259DmPlItc9dEB4'
 );
 
-mongoose.connect("mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0");
+mongoose.connect("mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0")
+    .then(() => console.log("MongoDB connected"))
+    .catch((err) => console.error("MongoDB connection error:", err.message));
 
 cloudinary.config({
     cloud_name: "dfdpgmrtz",
@@ -47,17 +88,65 @@ const User = mongoose.model("User", new mongoose.Schema({
     username: { type: String, unique: true },
     password: String,
     avatar: { type: String, default: "" },
+    contacts: { type: [String], default: [] },
+    incomingRequests: { type: [String], default: [] },
+    outgoingRequests: { type: [String], default: [] },
     lastSeen: Date
 }));
 
+async function getContactUsernames(me) {
+    if (!me) return [];
+    const userDoc = await User.findOne({ username: me }, "contacts").lean();
+    return (userDoc?.contacts || []).filter(u => u && u !== me);
+}
+
+async function areInClique(userA, userB) {
+    if (!userA || !userB || userA === userB) return false;
+    const doc = await User.findOne({ username: userA }, "contacts").lean();
+    return Boolean(doc?.contacts?.includes(userB));
+}
+
+async function emitOnlineContactsTo(username) {
+    const contacts = await getContactUsernames(username);
+    const onlineContacts = contacts.filter(c => isUserOnline(c));
+    emitToUser(username, "onlineUsers", onlineContacts);
+}
+
+async function broadcastPresenceFor(username) {
+    try {
+        const contacts = await getContactUsernames(username);
+        // Tell this user which of their contacts are online
+        const myOnline = contacts.filter(c => isUserOnline(c));
+        emitToUser(username, "onlineUsers", myOnline);
+        // Tell each online contact about their updated online contact list
+        for (const c of contacts) {
+            if (isUserOnline(c)) {
+                await emitOnlineContactsTo(c);
+            }
+        }
+    } catch (err) {
+        console.error("broadcastPresenceFor error:", err);
+    }
+}
+
+function joinUserSocketsToRoom(username, room) {
+    const sockets = userSocketMap.get(username);
+    if (!sockets) return;
+    for (const sid of sockets) {
+        const s = io.sockets.sockets.get(sid);
+        if (s) s.join(room);
+    }
+}
+
 const PushSub = mongoose.model("PushSub", new mongoose.Schema({
     username: { type: String, unique: true },
-    subscription: Object
+    subscription: Object,
+    subscriptions: { type: [Object], default: [] }
 }));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(session({
+const sessionMiddleware = session({
     secret: "chatapp_secret",
     resave: false,
     saveUninitialized: false,
@@ -65,31 +154,53 @@ app.use(session({
         mongoUrl: "mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0"
     }),
     cookie: { maxAge: 1000 * 60 * 60 * 24 * 7 }
-}));
+});
+app.use(sessionMiddleware);
+io.engine.use(sessionMiddleware);
 
 app.get("/", (req, res) => {
     if (req.session.username) res.sendFile(__dirname + "/public/index.html");
     else res.sendFile(__dirname + "/public/login.html");
 });
 
+app.get("/index.html", (req, res) => {
+    if (req.session.username) res.sendFile(__dirname + "/public/index.html");
+    else res.redirect("/");
+});
+
 app.post("/register", async (req, res) => {
-    const { username, password } = req.body;
-    const existing = await User.findOne({ username });
-    if (existing) return res.json({ error: "Username already taken" });
-    const hashed = await bcrypt.hash(password, 10);
-    await User.create({ username, password: hashed });
-    req.session.username = username;
-    res.json({ success: true });
+    try {
+        const username = (req.body.username || "").trim();
+        const password = (req.body.password || "").trim();
+        if (!username || !password) return res.status(400).json({ error: "Username and password are required" });
+        if (username.length > 32) return res.status(400).json({ error: "Username must be 32 characters or fewer" });
+        const existing = await User.findOne({ username: { $regex: `^${escapeRegex(username)}$`, $options: "i" } });
+        if (existing) return res.json({ error: "Username already taken" });
+        const hashed = await bcrypt.hash(password, 10);
+        await User.create({ username, password: hashed });
+        req.session.username = username;
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Registration failed" });
+    }
 });
 
 app.post("/login", async (req, res) => {
-    const { username, password } = req.body;
-    const user = await User.findOne({ username });
-    if (!user) return res.json({ error: "User not found" });
-    const match = await bcrypt.compare(password, user.password);
-    if (!match) return res.json({ error: "Wrong password" });
-    req.session.username = username;
-    res.json({ success: true });
+    try {
+        const username = (req.body.username || "").trim();
+        const password = (req.body.password || "").trim();
+        if (!username || !password) return res.status(400).json({ error: "Username and password are required" });
+        const user = await User.findOne({ username });
+        if (!user) return res.json({ error: "User not found" });
+        const match = await bcrypt.compare(password, user.password);
+        if (!match) return res.json({ error: "Wrong password" });
+        req.session.username = user.username;
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Login failed" });
+    }
 });
 
 app.get("/logout", (req, res) => {
@@ -105,11 +216,219 @@ app.get("/session", async (req, res) => {
 
 app.get("/users", async (req, res) => {
     if (!req.session.username) return res.json({ error: "Not logged in" });
-    const users = await User.find({}, "username avatar").lean();
-    res.json(users.filter(u => u.username !== req.session.username));
+    try {
+        const contactNames = await getContactUsernames(req.session.username);
+        if (contactNames.length === 0) return res.json([]);
+        const users = await User.find(
+            { username: { $in: contactNames } },
+            "username avatar"
+        ).lean();
+        res.json(users);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to load contacts" });
+    }
+});
+
+app.get("/search-users", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const q = (req.query.q || "").trim();
+        if (!q) return res.json([]);
+        const pattern = q.length === 1
+            ? `^${escapeRegex(q)}$`
+            : escapeRegex(q);
+        const [myDoc, users] = await Promise.all([
+            User.findOne({ username: me }, "contacts incomingRequests outgoingRequests").lean(),
+            User.find(
+                { username: { $regex: pattern, $options: "i", $ne: me } },
+                "username avatar"
+            ).limit(8).lean()
+        ]);
+        const contacts = new Set(myDoc?.contacts || []);
+        const incoming = new Set(myDoc?.incomingRequests || []);
+        const outgoing = new Set(myDoc?.outgoingRequests || []);
+        const results = users.map(u => {
+            let status = "none";
+            if (contacts.has(u.username)) status = "connected";
+            else if (incoming.has(u.username)) status = "incoming";
+            else if (outgoing.has(u.username)) status = "outgoing";
+            return { username: u.username, avatar: u.avatar || "", status };
+        });
+        res.json(results);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Search failed" });
+    }
+});
+
+app.get("/clique/requests", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const myDoc = await User.findOne(
+            { username: req.session.username },
+            "incomingRequests outgoingRequests"
+        ).lean();
+        const inNames = myDoc?.incomingRequests || [];
+        const outNames = myDoc?.outgoingRequests || [];
+        const [incoming, outgoing] = await Promise.all([
+            inNames.length ? User.find({ username: { $in: inNames } }, "username avatar").lean() : [],
+            outNames.length ? User.find({ username: { $in: outNames } }, "username avatar").lean() : []
+        ]);
+        res.json({ incoming, outgoing });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to load requests" });
+    }
+});
+
+app.post("/clique/request", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const target = (req.body.username || "").trim();
+        if (!target || target === me) return res.status(400).json({ error: "Invalid username" });
+
+        const [myDoc, targetDoc] = await Promise.all([
+            User.findOne({ username: me }, "contacts incomingRequests outgoingRequests").lean(),
+            User.findOne({ username: target }, "username contacts incomingRequests outgoingRequests").lean()
+        ]);
+        if (!targetDoc) return res.status(404).json({ error: "User not found" });
+        if ((myDoc?.contacts || []).includes(target)) {
+            return res.json({ success: true, status: "connected" });
+        }
+
+        // If target already sent us a request, accept mutually right away!
+        if ((myDoc?.incomingRequests || []).includes(target)) {
+            await Promise.all([
+                User.updateOne(
+                    { username: me },
+                    {
+                        $pull: { incomingRequests: target, outgoingRequests: target },
+                        $addToSet: { contacts: target }
+                    }
+                ),
+                User.updateOne(
+                    { username: target },
+                    {
+                        $pull: { incomingRequests: me, outgoingRequests: me },
+                        $addToSet: { contacts: me }
+                    }
+                )
+            ]);
+            const dmRoom = [me, target].sort().join("_");
+            joinUserSocketsToRoom(me, dmRoom);
+            joinUserSocketsToRoom(target, dmRoom);
+            emitToUser(me, "cliqueUpdated");
+            emitToUser(target, "cliqueUpdated");
+            emitToUser(target, "cliqueAccepted", { from: me });
+            await broadcastPresenceFor(me);
+            await broadcastPresenceFor(target);
+            return res.json({ success: true, status: "connected" });
+        }
+
+        if ((myDoc?.outgoingRequests || []).includes(target)) {
+            return res.json({ success: true, status: "outgoing" });
+        }
+
+        await Promise.all([
+            User.updateOne({ username: me }, { $addToSet: { outgoingRequests: target } }),
+            User.updateOne({ username: target }, { $addToSet: { incomingRequests: me } })
+        ]);
+        emitToUser(me, "cliqueUpdated");
+        emitToUser(target, "cliqueUpdated");
+        emitToUser(target, "cliqueRequest", { from: me });
+        res.json({ success: true, status: "outgoing" });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to send invite" });
+    }
+});
+
+app.post("/clique/accept", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const fromUser = (req.body.username || "").trim();
+        if (!fromUser || fromUser === me) return res.status(400).json({ error: "Invalid username" });
+
+        const myDoc = await User.findOne({ username: me }, "incomingRequests").lean();
+        if (!(myDoc?.incomingRequests || []).includes(fromUser)) {
+            return res.status(400).json({ error: "No pending request from this user" });
+        }
+
+        await Promise.all([
+            User.updateOne(
+                { username: me },
+                {
+                    $pull: { incomingRequests: fromUser, outgoingRequests: fromUser },
+                    $addToSet: { contacts: fromUser }
+                }
+            ),
+            User.updateOne(
+                { username: fromUser },
+                {
+                    $pull: { incomingRequests: me, outgoingRequests: me },
+                    $addToSet: { contacts: me }
+                }
+            )
+        ]);
+        const dmRoom = [me, fromUser].sort().join("_");
+        joinUserSocketsToRoom(me, dmRoom);
+        joinUserSocketsToRoom(fromUser, dmRoom);
+        emitToUser(me, "cliqueUpdated");
+        emitToUser(fromUser, "cliqueUpdated");
+        emitToUser(fromUser, "cliqueAccepted", { from: me });
+        await broadcastPresenceFor(me);
+        await broadcastPresenceFor(fromUser);
+        res.json({ success: true, status: "connected" });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to accept invite" });
+    }
+});
+
+app.post("/clique/decline", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const fromUser = (req.body.username || "").trim();
+        if (!fromUser) return res.status(400).json({ error: "Invalid username" });
+        await Promise.all([
+            User.updateOne({ username: me }, { $pull: { incomingRequests: fromUser } }),
+            User.updateOne({ username: fromUser }, { $pull: { outgoingRequests: me } })
+        ]);
+        emitToUser(me, "cliqueUpdated");
+        emitToUser(fromUser, "cliqueUpdated");
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to decline invite" });
+    }
+});
+
+app.post("/clique/cancel", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const target = (req.body.username || "").trim();
+        if (!target) return res.status(400).json({ error: "Invalid username" });
+        await Promise.all([
+            User.updateOne({ username: me }, { $pull: { outgoingRequests: target } }),
+            User.updateOne({ username: target }, { $pull: { incomingRequests: me } })
+        ]);
+        emitToUser(me, "cliqueUpdated");
+        emitToUser(target, "cliqueUpdated");
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to cancel invite" });
+    }
 });
 
 app.post("/upload", upload.single("image"), async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
         if (!req.file) return res.status(400).json({ success: false, error: "No file uploaded" });
 
@@ -148,31 +467,36 @@ app.post("/upload", upload.single("image"), async (req, res) => {
 });
 
 app.get('/get-agora-token', (req, res) => {
-    const channelName = req.query.channel;
-    const uid = req.query.uid || ""; 
-    
+    if (!req.session.username) return res.status(401).json({ error: 'Unauthorized' });
+    const channelName = (req.query.channel || "").trim();
+    const uid = (req.query.uid || req.session.username || "").trim();
+
     if (!channelName) {
         return res.status(400).json({ error: 'Channel name is required' });
     }
 
     const appId = 'affd93b1f9d84aa99e304aabe79347e4';
-    const appCertificate = 'cb826790b03e45f79a1c727825c575d3'; 
+    const appCertificate = 'cb826790b03e45f79a1c727825c575d3';
     const role = RtcRole.PUBLISHER;
-    
-    const expirationTimeInSeconds = 7200; 
-    const currentTimestamp = Math.floor(Date.now() / 1000);
-    const privilegeExpiredTs = currentTimestamp + expirationTimeInSeconds;
+
+    // agora-token v2 (AccessToken2) expects duration in seconds for both tokenExpire and privilegeExpire
+    const expirationTimeInSeconds = 7200;
 
     const token = RtcTokenBuilder.buildTokenWithUserAccount(
-        appId, 
-        appCertificate, 
-        channelName, 
-        uid, 
-        role, 
-        privilegeExpiredTs
+        appId,
+        appCertificate,
+        channelName,
+        uid,
+        role,
+        expirationTimeInSeconds,
+        expirationTimeInSeconds
     );
 
-    return res.json({ token: token });
+    if (!token) {
+        return res.status(500).json({ error: 'Failed to generate Agora token' });
+    }
+
+    return res.json({ token });
 });
 
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
@@ -188,6 +512,7 @@ app.post("/update-profile", upload.single("avatar"), async (req, res) => {
         });
 
         await User.updateOne({ username: req.session.username }, { avatar: result.secure_url });
+        io.emit("usersUpdated");
         res.json({ success: true, avatar: result.secure_url });
     } catch (err) {
         console.error(err);
@@ -202,176 +527,294 @@ app.get('/vapid-public-key', (req, res) => {
 app.post('/subscribe', async (req, res) => {
     if (!req.session.username) return res.status(401).json({ error: 'Unauthorized' });
     const { subscription } = req.body;
-    await PushSub.findOneAndUpdate(
-        { username: req.session.username },
-        { username: req.session.username, subscription },
-        { upsert: true, new: true }
-    );
-    res.json({ success: true });
+    if (!subscription || !subscription.endpoint) return res.status(400).json({ error: 'Invalid subscription' });
+    try {
+        const existing = await PushSub.findOne({ username: req.session.username });
+        const subs = existing?.subscriptions?.length
+            ? [...existing.subscriptions]
+            : (existing?.subscription ? [existing.subscription] : []);
+        const filtered = subs.filter(s => s && s.endpoint && s.endpoint !== subscription.endpoint);
+        filtered.push(subscription);
+
+        await PushSub.findOneAndUpdate(
+            { username: req.session.username },
+            { username: req.session.username, subscription, subscriptions: filtered },
+            { upsert: true, returnDocument: 'after' }
+        );
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Failed to save subscription' });
+    }
 });
 
 app.use(express.static("public"));
 
-const onlineUsers = new Map();
-
 io.on("connection", (socket) => {
+    const getSocketUsername = () => socket.request?.session?.username || onlineUsers.get(socket.id) || "";
 
-    socket.on("typing", (data) => {
-    const targetSocketId = userSocketMap.get(data.to);
-    if (targetSocketId) {
-        io.to(targetSocketId).emit("userTyping", { from: onlineUsers.get(socket.id) });
-    }
-});
+    socket.on("typing", async (data) => {
+        if (!data?.to) return;
+        const from = getSocketUsername();
+        if (!from) return;
+        if (!(await areInClique(from, data.to))) return;
+        emitToUser(data.to, "userTyping", { from });
+    });
 
-socket.on("subscribeAllDMs", async (myUsername) => {
-    const users = await User.find({ username: { $ne: myUsername } }, "username").lean();
-    users.forEach(u => {
-        const dmRoom = [myUsername, u.username].sort().join("_");
+    socket.on("subscribeAllDMs", async (myUsername) => {
+        try {
+            const effectiveUser = getSocketUsername() || myUsername;
+            if (!effectiveUser) return;
+            const contacts = await getContactUsernames(effectiveUser);
+            contacts.forEach(contact => {
+                const dmRoom = [effectiveUser, contact].sort().join("_");
+                socket.join(dmRoom);
+            });
+        } catch (err) {
+            console.error("subscribeAllDMs error:", err);
+        }
+    });
+
+    socket.on("subscribeDM", (data) => {
+        const from = getSocketUsername() || data?.from;
+        const to = data?.to;
+        if (!from || !to) return;
+        const dmRoom = [from.trim(), to.trim()].sort().join("_");
         socket.join(dmRoom);
     });
-});
 
-socket.on("reactMessage", async (data) => {
-    if (!data?.id || !data?.emoji || !data?.username) return;
-    const message = await Message.findById(data.id);
-    if (!message) return;
+    socket.on("reactMessage", async (data) => {
+        try {
+            const reactor = getSocketUsername() || data?.username;
+            if (!data?.id || !data?.emoji || !reactor) return;
+            const message = await Message.findById(data.id);
+            if (!message) return;
 
-    if (!message.reactions) message.reactions = new Map();
-    const users = message.reactions.get(data.emoji) || [];
-    const idx = users.indexOf(data.username);
+            if (!message.reactions) message.reactions = new Map();
+            const users = message.reactions.get(data.emoji) || [];
+            const idx = users.indexOf(reactor);
 
-    if (idx === -1) users.push(data.username);
-    else users.splice(idx, 1);
+            if (idx === -1) users.push(reactor);
+            else users.splice(idx, 1);
 
-    if (users.length === 0) message.reactions.delete(data.emoji);
-    else message.reactions.set(data.emoji, users);
+            if (users.length === 0) message.reactions.delete(data.emoji);
+            else message.reactions.set(data.emoji, users);
 
-    await message.save();
-    io.to(message.room).emit("messageReacted", {
-        id: data.id,
-        reactions: Object.fromEntries(message.reactions)
+            await message.save();
+            io.to(message.room).emit("messageReacted", {
+                id: data.id,
+                reactions: Object.fromEntries(message.reactions)
+            });
+        } catch (err) {
+            console.error("reactMessage error:", err);
+        }
     });
-});
 
-socket.on("editMessage", async (data) => {
-    if (!data?.id || !data?.msg) return;
-    const message = await Message.findByIdAndUpdate(
-        data.id,
-        { msg: data.msg, edited: true },
-        { new: true }
-    );
-    if (!message) return;
-    io.to(message.room).emit("messageEdited", { id: data.id, msg: data.msg });
-});
+    socket.on("editMessage", async (data) => {
+        try {
+            const sender = getSocketUsername();
+            const newText = (data?.msg || "").trim();
+            if (!data?.id || !newText || !sender) return;
+            const message = await Message.findById(data.id);
+            if (!message || message.name !== sender) return;
 
-socket.on("call-invite", ({ to, from, room }) => {
-    const targetId = userSocketMap.get(to);
-    if (targetId) io.to(targetId).emit("call-invite", { from, room });
-});
+            message.msg = newText;
+            message.edited = true;
+            await message.save();
+            io.to(message.room).emit("messageEdited", { id: data.id, msg: newText });
+        } catch (err) {
+            console.error("editMessage error:", err);
+        }
+    });
 
-    socket.on("userOnline", (username) => {
-        userSocketMap.set(username, socket.id);
-onlineUsers.set(socket.id, username);
+    socket.on("call-invite", async ({ to, from, room }) => {
+        if (!to || !room) return;
+        const caller = getSocketUsername() || from;
+        if (!(await areInClique(caller, to))) return;
+        emitToUser(to, "call-invite", { from: caller, room });
+    });
 
-io.emit("onlineUsers", Array.from(userSocketMap.keys()));
+    socket.on("call-reject", ({ to, from, room }) => {
+        if (!to) return;
+        const rejecter = getSocketUsername() || from;
+        emitToUser(to, "call-rejected", { from: rejecter, room });
+    });
+
+    socket.on("userOnline", async (username) => {
+        const realUser = socket.request?.session?.username || username;
+        if (!realUser || realUser === "Anonymous") return;
+        addUserSocket(realUser, socket.id);
+        await broadcastPresenceFor(realUser);
     });
 
     socket.on("joinRoom", async (room) => {
-    const targetRoom = room || "general";
-    socket.join(targetRoom);
-    
-    const messages = await Message.find({ room: targetRoom, isDM: false })
-                                  .sort({ time: -1 }) 
-                                  .limit(50);
-                                  
-    socket.emit("loadMessages", messages.reverse()); 
-});
+        try {
+            const targetRoom = room || "general";
+            socket.join(targetRoom);
+            const messages = await Message.find({ room: targetRoom, isDM: false })
+                .sort({ time: -1 })
+                .limit(50);
+            socket.emit("loadMessages", messages.reverse());
+        } catch (err) {
+            console.error("joinRoom error:", err);
+        }
+    });
 
     socket.on("getLastSeen", async () => {
-        const users = await User.find({}, "username lastSeen").lean();
-        const map = {};
-        users.forEach(u => { if (u.lastSeen) map[u.username] = u.lastSeen; });
-        socket.emit("lastSeenData", map);
+        try {
+            const me = getSocketUsername();
+            if (!me) return;
+            const contacts = await getContactUsernames(me);
+            if (contacts.length === 0) {
+                socket.emit("lastSeenData", {});
+                return;
+            }
+            const users = await User.find({ username: { $in: contacts } }, "username lastSeen").lean();
+            const map = {};
+            users.forEach(u => { if (u.lastSeen) map[u.username] = u.lastSeen; });
+            socket.emit("lastSeenData", map);
+        } catch (err) {
+            console.error("getLastSeen error:", err);
+        }
     });
 
     socket.on("joinDM", async (data) => {
-    const dmRoom = [data.from, data.to].sort().join("_");
-    socket.join(dmRoom);
-    
-    const messages = await Message.find({ room: dmRoom, isDM: true })
-        .sort({ time: -1 }) 
-        .limit(50);
-        
-    socket.emit("loadMessages", messages.reverse()); // Reverse back to chronological
-});
-
-socket.on("dm", async (data) => {
-    const from = (data.from || "");
-    const to = (data.to || "");
-    const msg = data.msg;
-    if (!from || !to || !msg) return;
-
-    const dmRoom = [from.trim(), to.trim()].sort().join("_");
-    const user = await User.findOne({ username: from }, "avatar");
-
-    const newMsg = await Message.create({
-        name: from, avatar: user?.avatar || "", msg, room: dmRoom, to, isDM: true, replyTo: data.replyTo || null
+        try {
+            const from = getSocketUsername() || data?.from;
+            const to = data?.to;
+            if (!from || !to) return;
+            if (!(await areInClique(from, to))) {
+                socket.emit("loadMessages", []);
+                return;
+            }
+            const dmRoom = [from.trim(), to.trim()].sort().join("_");
+            socket.join(dmRoom);
+            const messages = await Message.find({ room: dmRoom, isDM: true })
+                .sort({ time: -1 })
+                .limit(50);
+            socket.emit("loadMessages", messages.reverse());
+        } catch (err) {
+            console.error("joinDM error:", err);
+        }
     });
 
-    io.to(dmRoom).emit("message", newMsg);
-    const recipientSub = await PushSub.findOne({ username: to });
-    if (recipientSub && !userSocketMap.has(to)) {
-    try {
-        await webpush.sendNotification(
-            recipientSub.subscription,
-            JSON.stringify({
-                title: `💬 ${from}`,
-                body: msg.startsWith('https://') 
-                    ? '📎 Sent an attachment' 
-                    : (msg.length > 60 ? msg.substring(0, 60) + '...' : msg)
-            })
-        );
-    } catch (err) {
-        if (err.statusCode === 410) await PushSub.deleteOne({ username: to });
-    }
-}
-});
+    socket.on("dm", async (data) => {
+        try {
+            const from = (getSocketUsername() || data?.from || "").trim();
+            const to = (data?.to || "").trim();
+            const msg = (data?.msg || "").trim();
+            if (!from || !to || !msg) return;
 
-socket.on("message", async (data) => {
-    const room = "general"; 
-    if (!data?.msg || !data?.name) return;
+            if (!(await areInClique(from, to))) {
+                socket.emit("dmError", { error: "Accept each other's Clique invite first" });
+                return;
+            }
 
-    const user = await User.findOne({ username: data.name }, "avatar");
+            const dmRoom = [from, to].sort().join("_");
+            const senderDoc = await User.findOne({ username: from }, "avatar").lean();
 
-    const newMsg = await Message.create({ 
-        name: data.name,
-        avatar: user?.avatar || "",
-        msg: data.msg, 
-        room: room,
-        isDM: false,
-        replyTo: data.replyTo || null 
+            joinUserSocketsToRoom(from, dmRoom);
+            joinUserSocketsToRoom(to, dmRoom);
+
+            const newMsg = await Message.create({
+                name: from,
+                avatar: senderDoc?.avatar || "",
+                msg,
+                room: dmRoom,
+                to,
+                isDM: true,
+                replyTo: data.replyTo || null
+            });
+
+            io.to(dmRoom).emit("message", newMsg);
+
+            if (!isUserOnline(to)) {
+                const recipientSub = await PushSub.findOne({ username: to });
+                const subs = recipientSub?.subscriptions?.length
+                    ? recipientSub.subscriptions
+                    : (recipientSub?.subscription ? [recipientSub.subscription] : []);
+                if (subs.length > 0) {
+                    const payload = JSON.stringify({
+                        title: `💬 ${from}`,
+                        body: msg.startsWith("https://")
+                            ? "📎 Sent an attachment"
+                            : (msg.length > 60 ? msg.substring(0, 60) + "..." : msg)
+                    });
+                    const aliveSubs = [];
+                    for (const sub of subs) {
+                        try {
+                            await webpush.sendNotification(sub, payload);
+                            aliveSubs.push(sub);
+                        } catch (err) {
+                            if (err.statusCode !== 410 && err.statusCode !== 404) {
+                                aliveSubs.push(sub);
+                            }
+                        }
+                    }
+                    if (aliveSubs.length !== subs.length) {
+                        await PushSub.updateOne(
+                            { username: to },
+                            {
+                                subscriptions: aliveSubs,
+                                subscription: aliveSubs[aliveSubs.length - 1] || null
+                            }
+                        );
+                    }
+                }
+            }
+        } catch (err) {
+            console.error("dm error:", err);
+        }
     });
 
-    io.to(room).emit("message", newMsg);
-});
+    socket.on("message", async (data) => {
+        try {
+            const room = (data?.room || "general").trim() || "general";
+            const name = getSocketUsername() || data?.name;
+            const msg = (data?.msg || "").trim();
+            if (!msg || !name) return;
+
+            const user = await User.findOne({ username: name }, "avatar");
+
+            const newMsg = await Message.create({
+                name,
+                avatar: user?.avatar || "",
+                msg,
+                room,
+                isDM: false,
+                replyTo: data.replyTo || null
+            });
+
+            io.to(room).emit("message", newMsg);
+        } catch (err) {
+            console.error("message error:", err);
+        }
+    });
 
     socket.on("deleteMessage", async (data) => {
-        if (!data?.id) return;
-        await Message.findByIdAndDelete(data.id);
-        io.emit("messageDeleted", { id: data.id });
+        try {
+            const sender = getSocketUsername();
+            if (!data?.id || !sender) return;
+            const message = await Message.findById(data.id);
+            if (!message || message.name !== sender) return;
+            await Message.findByIdAndDelete(data.id);
+            io.to(message.room).emit("messageDeleted", { id: data.id });
+        } catch (err) {
+            console.error("deleteMessage error:", err);
+        }
     });
 
     socket.on("disconnect", async () => {
-    const username = onlineUsers.get(socket.id);
-
-    if (username) {
-        userSocketMap.delete(username);
-        onlineUsers.delete(socket.id);
-        await User.updateOne({ username }, { lastSeen: new Date() });
-    }
-
-    io.emit("onlineUsers", Array.from(userSocketMap.keys()));
-});
+        const { username, wentOffline } = removeUserSocket(socket.id);
+        if (username && wentOffline) {
+            try {
+                await User.updateOne({ username }, { lastSeen: new Date() });
+            } catch (err) {
+                console.error("lastSeen update error:", err);
+            }
+            await broadcastPresenceFor(username);
+        }
+    });
 });
 
 server.listen(process.env.PORT || 3000, () => {
