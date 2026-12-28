@@ -45,7 +45,7 @@
         <div id="userSearchWrap">
             <div id="userSearchBox">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="userSearchInput" type="text" placeholder="Invite by username..." autocomplete="off" oninput="onUserSearchInput(this.value)">
+                <input id="userSearchInput" name="clique_lookup_q" type="search" placeholder="Find someone..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="none" data-lpignore="true" data-1p-ignore="true" data-form-type="other" readonly onfocus="this.removeAttribute('readonly')" oninput="onUserSearchInput(this.value)">
                 <button id="userSearchClear" type="button" onclick="clearUserSearch()" title="Clear" style="display:none">&times;</button>
             </div>
             <div id="searchResults" style="display:none"></div>
@@ -99,7 +99,7 @@
         <div id="chatSearchBar" style="display:none">
             <div class="chatSearchInner">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="chatSearchInput" type="text" placeholder="Search in this chat..." oninput="onChatSearchInput(this.value)">
+                <input id="chatSearchInput" name="chat_msg_q" type="search" placeholder="Search in this chat..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" readonly onfocus="this.removeAttribute('readonly')" oninput="onChatSearchInput(this.value)">
                 <button type="button" class="chatSearchClose" onclick="closeChatSearch()" aria-label="Close search">&times;</button>
             </div>
             <div id="chatSearchResults" style="display:none"></div>
@@ -246,6 +246,21 @@
         <button type="button" class="lightbox-btn" onclick="closeLightbox()" title="Close">&times;</button>
     </div>
     <img id="lightboxImg" src="" alt="Preview">
+</div>
+
+<!-- IN-APP CONFIRM MODAL -->
+<div id="confirmModal" class="modal-overlay confirm-overlay" style="display:none;" onclick="if(event.target===this) closeConfirmModal()">
+    <div class="modal-content confirm-content">
+        <div class="confirm-icon-wrap" id="confirmIconWrap">
+            <i class="fas fa-exclamation-triangle"></i>
+        </div>
+        <h3 id="confirmTitle">Are you sure?</h3>
+        <p id="confirmMessage" class="confirm-message"></p>
+        <div class="confirm-actions">
+            <button type="button" class="confirm-cancel-btn" onclick="closeConfirmModal()">Cancel</button>
+            <button type="button" id="confirmOkBtn" class="confirm-ok-btn">Confirm</button>
+        </div>
+    </div>
 </div>
 
 <div id="videoModal" class="video-modal-overlay" style="display: none;">
@@ -1123,16 +1138,47 @@ async function removeGroupMember(gid, target) {
     else showToast(data.error || "Could not remove member");
 }
 
-async function leaveGroup(gid) {
-    if (!confirm("Leave this group?")) return;
-    const res = await fetch(`/groups/${gid}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
-    const data = await res.json();
-    if (data.success) {
-        closeChatInfoModal();
-        showToast("Left group");
-        loadGroups();
-        switchToGeneral();
-    }
+let confirmCallback = null;
+
+function showConfirmModal({ title, message, confirmText = "Confirm", danger = true, onConfirm }) {
+    document.getElementById("confirmTitle").innerText = title || "Are you sure?";
+    document.getElementById("confirmMessage").innerText = message || "";
+    const okBtn = document.getElementById("confirmOkBtn");
+    okBtn.innerText = confirmText;
+    okBtn.className = danger ? "confirm-ok-btn danger" : "confirm-ok-btn";
+    const iconWrap = document.getElementById("confirmIconWrap");
+    iconWrap.className = danger ? "confirm-icon-wrap danger" : "confirm-icon-wrap";
+    confirmCallback = typeof onConfirm === "function" ? onConfirm : null;
+    okBtn.onclick = async () => {
+        const cb = confirmCallback;
+        closeConfirmModal();
+        if (cb) await cb();
+    };
+    document.getElementById("confirmModal").style.display = "flex";
+}
+
+function closeConfirmModal() {
+    confirmCallback = null;
+    document.getElementById("confirmModal").style.display = "none";
+}
+
+function leaveGroup(gid) {
+    showConfirmModal({
+        title: "Leave group?",
+        message: "You won't receive new messages or calls from this group unless an admin adds you back.",
+        confirmText: "Leave Group",
+        danger: true,
+        onConfirm: async () => {
+            const res = await fetch(`/groups/${gid}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
+            const data = await res.json();
+            if (data.success) {
+                closeChatInfoModal();
+                showToast("Left group");
+                loadGroups();
+                switchToGeneral();
+            }
+        }
+    });
 }
 
 async function uploadGroupAvatar(gid, input) {
@@ -1147,22 +1193,29 @@ async function uploadGroupAvatar(gid, input) {
     else showToast(data.error || "Upload failed");
 }
 
-async function removeFromClique(target) {
-    if (!confirm(`Remove ${target} from your Clique? You'll need to invite each other again to DM or call.`)) return;
-    const res = await fetch("/clique/remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: target })
+function removeFromClique(target) {
+    showConfirmModal({
+        title: `Remove ${target}?`,
+        message: "You'll need to invite each other again to DM or video call.",
+        confirmText: "Remove",
+        danger: true,
+        onConfirm: async () => {
+            const res = await fetch("/clique/remove", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username: target })
+            });
+            const data = await res.json();
+            if (data.success) {
+                closeChatInfoModal();
+                showToast(`Removed ${target} from your Clique`);
+                loadUsers();
+                switchToGeneral();
+            } else {
+                showToast(data.error || "Could not remove user");
+            }
+        }
     });
-    const data = await res.json();
-    if (data.success) {
-        closeChatInfoModal();
-        showToast(`Removed ${target} from your Clique`);
-        loadUsers();
-        switchToGeneral();
-    } else {
-        showToast(data.error || "Could not remove user");
-    }
 }
 
 // ── LIGHTBOX ──
@@ -1183,6 +1236,8 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
         const box = document.getElementById("imageLightbox");
         if (box && box.style.display === "flex") box.style.display = "none";
+        const cm = document.getElementById("confirmModal");
+        if (cm && cm.style.display === "flex") closeConfirmModal();
     }
 });
 
