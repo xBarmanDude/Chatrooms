@@ -169,6 +169,10 @@
             </div>
         </div>
         <div class="video-stage">
+            <button id="unlockAudioBtn" class="unlock-audio-btn" type="button" onclick="unlockCallAudio()" style="display:none">
+                <i class="fas fa-volume-up"></i>
+                <span>Tap to enable sound</span>
+            </button>
             <div id="callWaitingOverlay" class="call-waiting-overlay" style="display:none">
                 <div class="waiting-sonar">
                     <span class="sonar-ring s1"></span>
@@ -980,9 +984,13 @@ function startRingbackTone() {
     ringbackInterval = setInterval(playRingbackBurst, 3000);
 }
 
-function stopAllCallSounds() {
+function stopAllCallSounds(releaseCtx = false) {
     if (ringtoneInterval) { clearInterval(ringtoneInterval); ringtoneInterval = null; }
     if (ringbackInterval) { clearInterval(ringbackInterval); ringbackInterval = null; }
+    if (releaseCtx && sharedAudioCtx && sharedAudioCtx.state !== "closed") {
+        sharedAudioCtx.close().catch(() => {});
+        sharedAudioCtx = null;
+    }
 }
 
 function playCallConnectedSound() {
@@ -1057,6 +1065,48 @@ function updateVideoGridCount() {
     container.setAttribute("data-count", String(Math.min(count, 6)));
 }
 
+function attachRemoteAudio(track, participant) {
+    const existingId = `lk-audio-${String(participant.identity).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const oldEl = document.getElementById(existingId);
+    if (oldEl) oldEl.remove();
+
+    const audioEl = track.attach();
+    audioEl.id = existingId;
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioEl.muted = false;
+    audioEl.volume = 1;
+    audioEl.dataset.lkParticipant = participant.identity;
+    // Avoid display:none so Android Chrome / mobile browsers never suppress audio playback
+    audioEl.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;left:0;";
+    document.body.appendChild(audioEl);
+
+    audioEl.play().catch((err) => {
+        console.warn("Remote audio autoplay blocked:", err);
+        showUnlockAudioBtn(true);
+    });
+}
+
+function showUnlockAudioBtn(show) {
+    const btn = document.getElementById("unlockAudioBtn");
+    if (btn) btn.style.display = show ? "inline-flex" : "none";
+}
+
+async function unlockCallAudio() {
+    try {
+        if (livekitRoom) await livekitRoom.startAudio();
+        document.querySelectorAll("audio[data-lk-participant]").forEach(el => {
+            el.muted = false;
+            el.volume = 1;
+            el.play().catch(() => {});
+        });
+        showUnlockAudioBtn(false);
+        showToast("Audio enabled");
+    } catch (err) {
+        console.warn("unlockCallAudio failed:", err);
+    }
+}
+
 function updateCallHeader() {
     const titleEl = document.getElementById("videoCallTitle");
     const dotEl = document.getElementById("callLiveDot");
@@ -1068,7 +1118,7 @@ function updateCallHeader() {
         hideWaitingOverlay();
         startCallTimer();
     } else if (total > 1) {
-        stopAllCallSounds();
+        stopAllCallSounds(true);
         if (!callTimerInterval) playCallConnectedSound();
         titleEl.innerText = activeCallPeer || "In Call";
         dotEl.className = "call-live-dot live";
@@ -1167,11 +1217,8 @@ async function joinLiveKitCall({ type, target, roomName, isGroup, isCaller }) {
         if (track.kind === Track.Kind.Video) {
             attachVideoTile(track, participant, false);
         } else if (track.kind === Track.Kind.Audio) {
-            const audioEl = track.attach();
-            audioEl.autoplay = true;
-            audioEl.style.display = "none";
-            audioEl.dataset.lkParticipant = participant.identity;
-            document.body.appendChild(audioEl);
+            attachRemoteAudio(track, participant);
+            room.startAudio().catch(() => showUnlockAudioBtn(true));
         }
         updateCallHeader();
     });
@@ -1181,6 +1228,17 @@ async function joinLiveKitCall({ type, target, roomName, isGroup, isCaller }) {
         if (track.kind === Track.Kind.Video) {
             removeVideoTile(participant.identity);
         }
+    });
+
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        showUnlockAudioBtn(!room.canPlaybackAudio);
+    });
+
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        const speakingIds = new Set(speakers.map(s => getTileId(s.identity)));
+        document.querySelectorAll("#video-streams .video-tile").forEach(tile => {
+            tile.classList.toggle("speaking", speakingIds.has(tile.id));
+        });
     });
 
     room.on(RoomEvent.LocalTrackPublished, (publication) => {
@@ -1228,18 +1286,53 @@ async function joinLiveKitCall({ type, target, roomName, isGroup, isCaller }) {
 
     await room.connect(url, token);
 
+    // Unlock audio immediately inside call join flow (critical on Android Chrome)
     try {
-        await room.localParticipant.enableCameraAndMicrophone();
-    } catch (mediaErr) {
-        console.warn("Camera+mic failed, trying audio only:", mediaErr);
-        try {
-            await room.localParticipant.setMicrophoneEnabled(true);
-            isVideoMuted = true;
-            document.querySelector("#videoBtn i").className = "fas fa-video-slash";
-            document.getElementById("videoBtn").classList.add("btn-disabled-active");
+        await room.startAudio();
+        showUnlockAudioBtn(!room.canPlaybackAudio);
+    } catch (e) {
+        showUnlockAudioBtn(true);
+    }
+
+    // Attach any already-subscribed remote tracks
+    room.remoteParticipants.forEach((participant) => {
+        participant.trackPublications.forEach((pub) => {
+            if (pub.isSubscribed && pub.track) {
+                if (pub.track.kind === Track.Kind.Video) {
+                    attachVideoTile(pub.track, participant, false);
+                } else if (pub.track.kind === Track.Kind.Audio) {
+                    attachRemoteAudio(pub.track, participant);
+                }
+            }
+        });
+    });
+
+    // Explicitly publish microphone first (ensures laptop mic always publishes cleanly)
+    let micOk = false;
+    try {
+        await room.localParticipant.setMicrophoneEnabled(true, {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+        });
+        micOk = true;
+    } catch (micErr) {
+        console.warn("Microphone publish failed:", micErr);
+        showToast("Microphone unavailable or blocked");
+    }
+
+    // Publish camera independently so a camera glitch never blocks the mic
+    try {
+        await room.localParticipant.setCameraEnabled(true);
+    } catch (camErr) {
+        console.warn("Camera publish failed:", camErr);
+        isVideoMuted = true;
+        document.querySelector("#videoBtn i").className = "fas fa-video-slash";
+        document.getElementById("videoBtn").classList.add("btn-disabled-active");
+        if (micOk) {
             showToast("Camera unavailable — joined with audio only");
-        } catch (audioErr) {
-            throw audioErr;
+        } else {
+            throw camErr;
         }
     }
 
@@ -1247,6 +1340,16 @@ async function joinLiveKitCall({ type, target, roomName, isGroup, isCaller }) {
     if (localCamPub?.track) {
         attachVideoTile(localCamPub.track, room.localParticipant, true);
     }
+
+    // Debug log for mic publication state
+    const localMicPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+    console.log("Local mic status:", {
+        enabled: room.localParticipant.isMicrophoneEnabled,
+        published: Boolean(localMicPub),
+        muted: localMicPub?.isMuted,
+        trackState: localMicPub?.track?.mediaStreamTrack?.readyState,
+        deviceLabel: localMicPub?.track?.mediaStreamTrack?.label
+    });
 
     updateCallHeader();
     return resolvedRoom;
@@ -1342,9 +1445,10 @@ async function acceptVideoCall() {
 
 function endVideoCall(notifyPeer = true, toastMessage = "Call ended") {
     const hadActive = Boolean(livekitRoom || activeCallPeer);
-    stopAllCallSounds();
+    stopAllCallSounds(true);
     stopCallTimer();
     hideWaitingOverlay();
+    showUnlockAudioBtn(false);
 
     const peerToNotify = activeCallPeer;
     const roomToNotify = activeCallRoom;

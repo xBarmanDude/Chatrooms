@@ -1665,6 +1665,34 @@ body.menu-open-state .messageWrapper:not(.menu-open):hover .msgActions {
     border-color: rgba(16, 217, 126, 0.4);
     box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 24px rgba(16, 217, 126, 0.12);
 }
+.video-tile.speaking {
+    border-color: rgba(16, 217, 126, 0.92);
+    box-shadow:
+        0 0 0 2px rgba(16, 217, 126, 0.42),
+        0 0 30px rgba(16, 217, 126, 0.32),
+        0 18px 45px rgba(0, 0, 0, 0.5);
+}
+
+.unlock-audio-btn {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(110, 255, 195, 0.5);
+    background: linear-gradient(135deg, rgba(16, 217, 126, 0.92), rgba(6, 182, 212, 0.92));
+    color: #03150e;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(16, 217, 126, 0.45);
+}
 .video-tile video {
     width: 100%;
     height: 100%;
