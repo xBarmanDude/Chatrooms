@@ -36,6 +36,11 @@
             </span>
             <span class="itemLabel">General</span>
         </div>
+        <div class="sectionLabel sectionLabelRow">
+            <span>GROUPS</span>
+            <button class="sectionAddBtn" type="button" onclick="openCreateGroupModal()" title="Create Group" aria-label="Create Group">+</button>
+        </div>
+        <div id="groupList"></div>
         <div class="sectionLabel">YOUR CLIQUE</div>
         <div id="userSearchWrap">
             <div id="userSearchBox">
@@ -77,31 +82,60 @@
                 </div>
             </div>
             <div id="chatHeaderRight">
-                <button class="headerBtn" onclick="startVideoCall()" title="Video Call">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
-</button>
+                <button class="headerBtn" type="button" onclick="toggleChatSearch()" title="Search messages" aria-label="Search messages">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </button>
+                <button id="muteChatBtn" class="headerBtn" type="button" onclick="toggleMuteCurrentChat()" title="Mute notifications" aria-label="Mute notifications">
+                    <i class="fas fa-bell"></i>
+                </button>
+                <button id="chatInfoBtn" class="headerBtn" type="button" onclick="openChatInfo()" title="Chat info" aria-label="Chat info" style="display:none">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                </button>
+                <button class="headerBtn" onclick="startVideoCall()" title="Video Call" aria-label="Video Call">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
+                </button>
             </div>
+        </div>
+        <div id="chatSearchBar" style="display:none">
+            <div class="chatSearchInner">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input id="chatSearchInput" type="text" placeholder="Search in this chat..." oninput="onChatSearchInput(this.value)">
+                <button type="button" class="chatSearchClose" onclick="closeChatSearch()" aria-label="Close search">&times;</button>
+            </div>
+            <div id="chatSearchResults" style="display:none"></div>
         </div>
         <div id="chat"></div>
         <div id="inputArea">
             <div id="replyPreview" style="display:none">
-    <div id="replyPreviewInner">
-        <div id="replyPreviewBar"></div>
-        <div id="replyPreviewText">
-            <div id="replyPreviewName"></div>
-            <div id="replyPreviewMsg"></div>
-        </div>
-    </div>
-    <button onclick="cancelReply()" id="replyCloseBtn">✕</button>
-</div>
+                <div id="replyPreviewInner">
+                    <div id="replyPreviewBar"></div>
+                    <div id="replyPreviewText">
+                        <div id="replyPreviewName"></div>
+                        <div id="replyPreviewMsg"></div>
+                    </div>
+                </div>
+                <button onclick="cancelReply()" id="replyCloseBtn">✕</button>
+            </div>
+            <div id="voiceRecordingBar" style="display:none">
+                <span class="recDot"></span>
+                <span id="recTimer">00:00</span>
+                <span class="recLabel">Recording voice note...</span>
+                <button type="button" class="recCancelBtn" onclick="cancelVoiceRecording()" title="Cancel">&times;</button>
+                <button type="button" class="recSendBtn" onclick="sendVoiceRecording()" title="Send voice note">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+                </button>
+            </div>
             <div id="inputBox">
                 <input type="file" id="imageInput" style="display:none">
                 <button class="attachBtn" onclick="document.getElementById('imageInput').click()" title="Attach file">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
                 </button>
                 <input id="msg" placeholder="Message..."
-                    oninput="if (isDM && dmTarget) socket.emit('typing', { to: dmTarget })"
+                    oninput="emitTyping()"
                     onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}">
+                <button id="voiceBtn" class="attachBtn" type="button" onclick="startVoiceRecording()" title="Voice message" aria-label="Record voice message">
+                    <i class="fas fa-microphone"></i>
+                </button>
                 <button class="sendBtn" onclick="sendMessage()">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                 </button>
@@ -135,7 +169,7 @@
 </div>
 
 <div id="settingsModal" class="modal-overlay" style="display: none;">
-    <div class="modal-content">
+    <div class="modal-content modal-scrollable">
         <div class="modal-header">
             <h3>Account Settings</h3>
             <button class="close-modal-btn" onclick="closeSettingsModal()">&times;</button>
@@ -149,9 +183,69 @@
             <div class="settings-info">
                 <p>Logged in as: <strong id="settingsUsernameDisplay">User</strong></p>
             </div>
-            <button id="saveSettingsBtn" onclick="saveUserProfile()">Save Changes</button>
+            <div class="settingsField">
+                <label for="settingsBioInput">Bio / Status</label>
+                <input id="settingsBioInput" type="text" maxlength="120" placeholder="Add a short status or bio...">
+            </div>
+            <button id="saveSettingsBtn" onclick="saveUserProfile()">Save Profile</button>
+            <div class="settingsDivider"></div>
+            <button type="button" class="togglePwdBtn" onclick="togglePasswordSection()">Change Password</button>
+            <div id="changePwdSection" style="display:none">
+                <div class="settingsField">
+                    <label for="currentPwdInput">Current password</label>
+                    <input id="currentPwdInput" type="password" placeholder="Current password">
+                </div>
+                <div class="settingsField">
+                    <label for="newPwdInput">New password</label>
+                    <input id="newPwdInput" type="password" placeholder="New password (min 4 chars)">
+                </div>
+                <button type="button" class="secondaryGlassBtn" onclick="submitChangePassword()">Update Password</button>
+            </div>
         </div>
     </div>
+</div>
+
+<!-- CREATE GROUP MODAL -->
+<div id="createGroupModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content modal-scrollable">
+        <div class="modal-header">
+            <h3>Create Group</h3>
+            <button class="close-modal-btn" onclick="closeCreateGroupModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="settingsField">
+                <label for="newGroupNameInput">Group Name</label>
+                <input id="newGroupNameInput" type="text" maxlength="40" placeholder="e.g. Anatomy Squad">
+            </div>
+            <div class="settingsField">
+                <label>Add from your Clique</label>
+                <div id="groupMembersChecklist" class="membersChecklist"></div>
+            </div>
+            <button type="button" id="createGroupSubmitBtn" class="primaryGlassBtn" onclick="submitCreateGroup()">Create Group</button>
+        </div>
+    </div>
+</div>
+
+<!-- GROUP / DM INFO MODAL -->
+<div id="chatInfoModal" class="modal-overlay" style="display:none;">
+    <div class="modal-content modal-scrollable">
+        <div class="modal-header">
+            <h3 id="chatInfoTitle">Info</h3>
+            <button class="close-modal-btn" onclick="closeChatInfoModal()">&times;</button>
+        </div>
+        <div class="modal-body" id="chatInfoBody"></div>
+    </div>
+</div>
+
+<!-- IMAGE LIGHTBOX -->
+<div id="imageLightbox" class="lightbox-overlay" style="display:none;" onclick="closeLightbox(event)">
+    <div class="lightbox-toolbar">
+        <a id="lightboxDownload" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer" download title="Open / Download">
+            <i class="fas fa-download"></i>
+        </a>
+        <button type="button" class="lightbox-btn" onclick="closeLightbox()" title="Close">&times;</button>
+    </div>
+    <img id="lightboxImg" src="" alt="Preview">
 </div>
 
 <div id="videoModal" class="video-modal-overlay" style="display: none;">
@@ -232,9 +326,29 @@
 const socket = io();
 let username = "";
 let userAvatar = "";
+let userBio = "";
 let currentRoom = "general";
 let isDM = false;
+let isGroup = false;
 let dmTarget = "";
+let groupTargetId = "";
+let groupTargetName = "";
+let groupsCache = [];
+let contactsCache = [];
+let oldestMessageTime = null;
+let hasMoreMessages = false;
+let loadingOlder = false;
+let mutedChats = new Set();
+try {
+    mutedChats = new Set(JSON.parse(localStorage.getItem("clique_muted") || "[]"));
+} catch (e) {}
+let mediaRecorder = null;
+let voiceChunks = [];
+let voiceStream = null;
+let voiceTimerInterval = null;
+let voiceStartedAt = 0;
+let voiceCancelled = false;
+let chatSearchTimer = null;
 let lastDateLabel = "";
 let unreadCounts = {};
 let onlineUsers = [];
@@ -275,16 +389,54 @@ function isAttachmentMessage(msg) {
     return msg.includes("/image/upload/") || msg.includes("/video/upload/") || msg.includes("/raw/upload/") || /\.pdf(\?|#|$)/i.test(msg);
 }
 
+function getCurrentChatKey() {
+    if (isGroup && groupTargetId) return `group:${groupTargetId}`;
+    if (isDM && dmTarget) return `dm:${dmTarget}`;
+    return "general";
+}
+
+function updateMuteBtnUI() {
+    const btn = document.getElementById("muteChatBtn");
+    if (!btn) return;
+    const muted = mutedChats.has(getCurrentChatKey());
+    btn.innerHTML = muted ? '<i class="fas fa-bell-slash"></i>' : '<i class="fas fa-bell"></i>';
+    btn.classList.toggle("muted-active", muted);
+    btn.title = muted ? "Unmute notifications" : "Mute notifications";
+}
+
+function toggleMuteCurrentChat() {
+    const key = getCurrentChatKey();
+    if (mutedChats.has(key)) {
+        mutedChats.delete(key);
+        showToast("Notifications unmuted");
+    } else {
+        mutedChats.add(key);
+        showToast("Notifications muted");
+    }
+    try { localStorage.setItem("clique_muted", JSON.stringify(Array.from(mutedChats))); } catch (e) {}
+    updateMuteBtnUI();
+}
+
+function emitTyping() {
+    if (isGroup && groupTargetId) {
+        socket.emit("typing", { groupId: groupTargetId });
+    } else if (isDM && dmTarget) {
+        socket.emit("typing", { to: dmTarget });
+    }
+}
+
 function updateDMHeaderStatus() {
     if (!isDM || !dmTarget || isRemoteTyping) return;
     const isOnline = onlineUsers.includes(dmTarget);
+    const contact = contactsCache.find(c => c.username === dmTarget);
+    const bioPart = contact?.bio ? ` · ${contact.bio}` : "";
     const statusEl = document.getElementById("chatHeaderStatus");
     if (isOnline) {
-        statusEl.innerText = "🟢 Online";
+        statusEl.innerText = "🟢 Online" + bioPart;
     } else if (lastSeenData[dmTarget]) {
-        statusEl.innerText = "Last seen " + formatLastSeen(lastSeenData[dmTarget]);
+        statusEl.innerText = "Last seen " + formatLastSeen(lastSeenData[dmTarget]) + bioPart;
     } else {
-        statusEl.innerText = "Offline";
+        statusEl.innerText = "Offline" + bioPart;
     }
 }
 
@@ -296,13 +448,17 @@ fetch("/session")
             return;
         }
         username = data.username;
-        userAvatar = data.avatar;
+        userAvatar = data.avatar || "";
+        userBio = data.bio || "";
         socket.emit("userOnline", username);
         socket.emit("subscribeAllDMs", username);
+        socket.emit("subscribeAllGroups");
         currentRoom = "general";
         socket.emit("joinRoom", currentRoom);
+        updateMuteBtnUI();
         registerPushNotifications();
         loadUsers();
+        loadGroups();
         loadCliqueRequests();
     });
 
@@ -322,6 +478,7 @@ function loadUsers() {
                 if (users?.error) window.location.href = "/";
                 return;
             }
+            contactsCache = users;
             const list = document.getElementById("userList");
             list.innerHTML = "";
             if (users.length === 0) {
@@ -591,6 +748,7 @@ function loadUsersAsync() {
             .then(r => r.json())
             .then(users => {
                 if (!Array.isArray(users)) { resolve(); return; }
+                contactsCache = users;
                 const list = document.getElementById("userList");
                 list.innerHTML = "";
                 if (users.length === 0) {
@@ -650,6 +808,41 @@ socket.on("usersUpdated", () => {
     loadUsers();
 });
 
+socket.on("groupsUpdated", () => {
+    loadGroups();
+    if (isGroup && groupTargetId) {
+        fetch(`/groups/${groupTargetId}`)
+            .then(r => {
+                if (!r.ok) { switchToGeneral(); return null; }
+                return r.json();
+            })
+            .then(g => {
+                if (g && isGroup && groupTargetId === String(g._id)) {
+                    document.getElementById("chatHeaderName").innerText = g.name;
+                    document.getElementById("chatHeaderStatus").innerText = `${g.members.length} member${g.members.length === 1 ? "" : "s"}`;
+                }
+            })
+            .catch(() => {});
+    }
+});
+
+socket.on("historyMeta", ({ hasMore }) => {
+    hasMoreMessages = Boolean(hasMore);
+    renderLoadOlderButton();
+});
+
+socket.on("messagesSeen", ({ peer, messageIds }) => {
+    if (!isDM || dmTarget !== peer || !Array.isArray(messageIds)) return;
+    messageIds.forEach(id => {
+        const el = document.querySelector(`[data-id="${id}"] .msgTicks`);
+        if (el) {
+            el.classList.add("seen");
+            el.innerText = "✓✓";
+            el.title = "Seen";
+        }
+    });
+});
+
 socket.on("cliqueUpdated", () => {
     loadCliqueRequests();
     loadUsers();
@@ -691,28 +884,508 @@ function closeMobileChat() {
 }
 
 function switchToGeneral() {
-    isDM = false; dmTarget = ""; currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
+    isDM = false; isGroup = false; dmTarget = ""; groupTargetId = ""; groupTargetName = "";
+    currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
+    closeChatSearch();
     document.getElementById("chat").innerHTML = "";
     document.getElementById("chatHeaderName").innerText = "🌐 General";
     document.getElementById("chatHeaderStatus").innerText = "";
+    document.getElementById("chatInfoBtn").style.display = "none";
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     document.getElementById("generalChannel").classList.add("active");
+    updateMuteBtnUI();
     openMobileChat();
     socket.emit("joinRoom", currentRoom);
 }
 
 function openDM(target, el) {
-    isDM = true; dmTarget = target; lastDateLabel = ""; isRemoteTyping = false;
+    isDM = true; isGroup = false; dmTarget = target; groupTargetId = ""; groupTargetName = "";
+    lastDateLabel = ""; isRemoteTyping = false;
+    closeChatSearch();
     document.getElementById("chat").innerHTML = "";
     document.getElementById("chatHeaderName").innerText = target;
+    document.getElementById("chatInfoBtn").style.display = "flex";
     updateDMHeaderStatus();
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
-    el.classList.add("active");
+    if (el) el.classList.add("active");
     unreadCounts[target] = 0;
     const badge = document.getElementById("badge-" + target);
     if (badge) badge.style.display = "none";
+    updateMuteBtnUI();
     openMobileChat();
     socket.emit("joinDM", { from: username, to: target });
+    socket.emit("markSeen", { peer: target });
+}
+
+function openGroup(group, el) {
+    isDM = false; isGroup = true; dmTarget = "";
+    groupTargetId = String(group._id);
+    groupTargetName = group.name;
+    currentRoom = `group_${groupTargetId}`;
+    lastDateLabel = ""; isRemoteTyping = false;
+    closeChatSearch();
+    document.getElementById("chat").innerHTML = "";
+    document.getElementById("chatHeaderName").innerText = group.name;
+    document.getElementById("chatHeaderStatus").innerText = `${(group.members || []).length} member${(group.members || []).length === 1 ? "" : "s"}`;
+    document.getElementById("chatInfoBtn").style.display = "flex";
+    document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
+    if (el) el.classList.add("active");
+    const key = `group_${groupTargetId}`;
+    unreadCounts[key] = 0;
+    const badge = document.getElementById("badge-" + key);
+    if (badge) badge.style.display = "none";
+    updateMuteBtnUI();
+    openMobileChat();
+    socket.emit("joinGroup", groupTargetId);
+}
+
+// ── GROUPS SIDEBAR & MODALS ──
+function loadGroups() {
+    fetch("/groups")
+        .then(r => r.json())
+        .then(groups => {
+            if (!Array.isArray(groups)) return;
+            groupsCache = groups;
+            const list = document.getElementById("groupList");
+            list.innerHTML = "";
+            if (groups.length === 0) {
+                list.innerHTML = `<div class="emptyGroupsHint">Tap + to create a private group</div>`;
+                return;
+            }
+            groups.forEach(g => {
+                const div = document.createElement("div");
+                div.className = "sidebarItem";
+                const gKey = `group_${g._id}`;
+                if (isGroup && groupTargetId === String(g._id)) div.classList.add("active");
+                div.id = "grp-" + g._id;
+                const initials = escapeHtml((g.name || "GR").slice(0, 2).toUpperCase());
+                const count = unreadCounts[gKey] || 0;
+                const avatarHTML = g.avatar
+                    ? `<img src="${escapeHtml(g.avatar)}" class="dmAvatar" style="object-fit:cover;">`
+                    : `<div class="dmAvatar groupAvatarFallback">${initials}</div>`;
+                div.innerHTML = `
+                    ${avatarHTML}
+                    <div class="dmInfo">
+                        <div class="dmName">${escapeHtml(g.name)}</div>
+                        <div class="dmStatus">${(g.members || []).length} members</div>
+                    </div>
+                    <span class="unreadBadge" id="badge-${gKey}" style="display:${count > 0 ? 'inline-flex' : 'none'}">${count}</span>
+                `;
+                div.onclick = () => openGroup(g, div);
+                list.appendChild(div);
+            });
+        })
+        .catch(() => {});
+}
+
+function openCreateGroupModal() {
+    document.getElementById("newGroupNameInput").value = "";
+    const checklist = document.getElementById("groupMembersChecklist");
+    checklist.innerHTML = "";
+    if (contactsCache.length === 0) {
+        checklist.innerHTML = `<div class="emptyContacts">Add friends to your Clique first to invite them into a group.</div>`;
+    } else {
+        contactsCache.forEach(u => {
+            const label = document.createElement("label");
+            label.className = "memberCheckRow";
+            label.innerHTML = `
+                <input type="checkbox" value="${escapeHtml(u.username)}">
+                <span>${escapeHtml(u.username)}</span>
+            `;
+            checklist.appendChild(label);
+        });
+    }
+    document.getElementById("createGroupModal").style.display = "flex";
+}
+
+function closeCreateGroupModal() {
+    document.getElementById("createGroupModal").style.display = "none";
+}
+
+async function submitCreateGroup() {
+    const name = document.getElementById("newGroupNameInput").value.trim();
+    if (!name) { showToast("Enter a group name"); return; }
+    const checked = Array.from(document.querySelectorAll("#groupMembersChecklist input:checked")).map(i => i.value);
+    try {
+        const res = await fetch("/groups", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, members: checked })
+        });
+        const data = await res.json();
+        if (!data.success) { showToast(data.error || "Failed to create group"); return; }
+        closeCreateGroupModal();
+        showToast(`Created group "${name}"`);
+        loadGroups();
+        socket.emit("subscribeAllGroups");
+        openGroup(data.group, null);
+    } catch (err) {
+        showToast("Could not connect to server");
+    }
+}
+
+async function openChatInfo() {
+    const modal = document.getElementById("chatInfoModal");
+    const title = document.getElementById("chatInfoTitle");
+    const body = document.getElementById("chatInfoBody");
+
+    if (isDM && dmTarget) {
+        title.innerText = dmTarget;
+        const contact = contactsCache.find(c => c.username === dmTarget);
+        const initials = escapeHtml(dmTarget.slice(0, 2).toUpperCase());
+        const avatarHTML = contact?.avatar
+            ? `<img src="${escapeHtml(contact.avatar)}" class="large-avatar-circle" style="object-fit:cover;">`
+            : `<div class="large-avatar-circle">${initials}</div>`;
+        body.innerHTML = `
+            <div class="avatar-preview-container">
+                ${avatarHTML}
+                <div class="infoNameBig">${escapeHtml(dmTarget)}</div>
+                <div class="infoBioText">${escapeHtml(contact?.bio || "No bio yet")}</div>
+            </div>
+            <button type="button" class="dangerGlassBtn" onclick="removeFromClique('${escapeHtml(dmTarget)}')">Remove from Clique</button>
+        `;
+        modal.style.display = "flex";
+        return;
+    }
+
+    if (isGroup && groupTargetId) {
+        title.innerText = "Group Info";
+        body.innerHTML = `<div class="infoBioText" style="text-align:center;">Loading...</div>`;
+        modal.style.display = "flex";
+        try {
+            const res = await fetch(`/groups/${groupTargetId}`);
+            const g = await res.json();
+            if (!res.ok) { body.innerHTML = `<div class="infoBioText">Could not load group</div>`; return; }
+            const isAdmin = (g.admins || []).includes(username);
+            const gInitials = escapeHtml((g.name || "GR").slice(0, 2).toUpperCase());
+            const avatarHTML = g.avatar
+                ? `<img src="${escapeHtml(g.avatar)}" class="large-avatar-circle" style="object-fit:cover;">`
+                : `<div class="large-avatar-circle">${gInitials}</div>`;
+
+            const addable = contactsCache.filter(c => !(g.members || []).includes(c.username));
+            const membersHTML = (g.memberDetails || []).map(m => {
+                const mIsAdmin = (g.admins || []).includes(m.username);
+                const canKick = isAdmin && m.username !== username;
+                return `<div class="groupMemberItem">
+                    <div class="groupMemberLeft">
+                        <span class="groupMemberName">${escapeHtml(m.username)}</span>
+                        ${mIsAdmin ? '<span class="adminTag">Admin</span>' : ''}
+                    </div>
+                    ${canKick ? `<button type="button" class="reqDeclineBtn" onclick="removeGroupMember('${escapeHtml(g._id)}','${escapeHtml(m.username)}')" title="Remove">&times;</button>` : ''}
+                </div>`;
+            }).join("");
+
+            body.innerHTML = `
+                <div class="avatar-preview-container">
+                    ${avatarHTML}
+                    ${isAdmin ? `<label for="groupAvatarUpload" class="avatar-upload-label">Change Group Photo</label><input id="groupAvatarUpload" type="file" accept="image/*" style="display:none" onchange="uploadGroupAvatar('${escapeHtml(g._id)}', this)">` : ''}
+                    <div class="infoNameBig">${escapeHtml(g.name)}</div>
+                    <div class="infoBioText">${(g.members || []).length} members</div>
+                </div>
+                <div class="settingsField"><label>Members</label><div class="membersList">${membersHTML}</div></div>
+                ${isAdmin && addable.length > 0 ? `
+                    <div class="settingsField">
+                        <label>Add from Clique</label>
+                        <div class="addMemberRow">
+                            <select id="addGroupMemberSelect">${addable.map(a => `<option value="${escapeHtml(a.username)}">${escapeHtml(a.username)}</option>`).join("")}</select>
+                            <button type="button" class="cliquePill invitePill" onclick="addGroupMember('${escapeHtml(g._id)}')">Add</button>
+                        </div>
+                    </div>` : ''}
+                <button type="button" class="dangerGlassBtn" onclick="leaveGroup('${escapeHtml(g._id)}')">Leave Group</button>
+            `;
+        } catch (err) {
+            body.innerHTML = `<div class="infoBioText">Error loading group</div>`;
+        }
+    }
+}
+
+function closeChatInfoModal() {
+    document.getElementById("chatInfoModal").style.display = "none";
+}
+
+async function addGroupMember(gid) {
+    const sel = document.getElementById("addGroupMemberSelect");
+    if (!sel || !sel.value) return;
+    const res = await fetch(`/groups/${gid}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: sel.value })
+    });
+    const data = await res.json();
+    if (data.success) { showToast(`Added ${sel.value}`); openChatInfo(); loadGroups(); }
+    else showToast(data.error || "Could not add member");
+}
+
+async function removeGroupMember(gid, target) {
+    const res = await fetch(`/groups/${gid}/members/${encodeURIComponent(target)}`, { method: "DELETE" });
+    const data = await res.json();
+    if (data.success) { showToast(`Removed ${target}`); openChatInfo(); loadGroups(); }
+    else showToast(data.error || "Could not remove member");
+}
+
+async function leaveGroup(gid) {
+    if (!confirm("Leave this group?")) return;
+    const res = await fetch(`/groups/${gid}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
+    const data = await res.json();
+    if (data.success) {
+        closeChatInfoModal();
+        showToast("Left group");
+        loadGroups();
+        switchToGeneral();
+    }
+}
+
+async function uploadGroupAvatar(gid, input) {
+    const file = input.files?.[0];
+    if (!file) return;
+    showToast("Uploading group photo...");
+    const fd = new FormData();
+    fd.append("avatar", file);
+    const res = await fetch(`/groups/${gid}/avatar`, { method: "POST", body: fd });
+    const data = await res.json();
+    if (data.success) { showToast("Group photo updated!"); openChatInfo(); loadGroups(); }
+    else showToast(data.error || "Upload failed");
+}
+
+async function removeFromClique(target) {
+    if (!confirm(`Remove ${target} from your Clique? You'll need to invite each other again to DM or call.`)) return;
+    const res = await fetch("/clique/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: target })
+    });
+    const data = await res.json();
+    if (data.success) {
+        closeChatInfoModal();
+        showToast(`Removed ${target} from your Clique`);
+        loadUsers();
+        switchToGeneral();
+    } else {
+        showToast(data.error || "Could not remove user");
+    }
+}
+
+// ── LIGHTBOX ──
+function openLightbox(src) {
+    const box = document.getElementById("imageLightbox");
+    document.getElementById("lightboxImg").src = src;
+    document.getElementById("lightboxDownload").href = src;
+    box.style.display = "flex";
+}
+
+function closeLightbox(e) {
+    if (e && e.target && e.target.id === "lightboxImg") return;
+    if (e && e.target && e.target.closest("#lightboxDownload")) return;
+    document.getElementById("imageLightbox").style.display = "none";
+}
+
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+        const box = document.getElementById("imageLightbox");
+        if (box && box.style.display === "flex") box.style.display = "none";
+    }
+});
+
+// ── IN-CHAT SEARCH ──
+function toggleChatSearch() {
+    const bar = document.getElementById("chatSearchBar");
+    if (bar.style.display === "none") {
+        bar.style.display = "block";
+        document.getElementById("chatSearchInput").focus();
+    } else {
+        closeChatSearch();
+    }
+}
+
+function closeChatSearch() {
+    const bar = document.getElementById("chatSearchBar");
+    if (!bar) return;
+    bar.style.display = "none";
+    document.getElementById("chatSearchInput").value = "";
+    const res = document.getElementById("chatSearchResults");
+    res.style.display = "none";
+    res.innerHTML = "";
+}
+
+function onChatSearchInput(val) {
+    const q = val.trim();
+    const resBox = document.getElementById("chatSearchResults");
+    clearTimeout(chatSearchTimer);
+    if (!q) {
+        resBox.style.display = "none";
+        resBox.innerHTML = "";
+        return;
+    }
+    chatSearchTimer = setTimeout(async () => {
+        const mode = isGroup ? "group" : (isDM ? "dm" : "general");
+        const target = isGroup ? groupTargetId : (isDM ? dmTarget : "");
+        try {
+            const qs = new URLSearchParams({ mode, target, q }).toString();
+            const r = await fetch(`/messages/history?${qs}`);
+            const data = await r.json();
+            const msgs = Array.isArray(data.messages) ? data.messages : [];
+            if (msgs.length === 0) {
+                resBox.innerHTML = `<div class="searchEmpty">No messages matching "${escapeHtml(q)}"</div>`;
+                resBox.style.display = "flex";
+                return;
+            }
+            resBox.innerHTML = "";
+            msgs.forEach(m => {
+                const row = document.createElement("div");
+                row.className = "chatSearchRow";
+                const dt = new Date(m.time).toLocaleDateString([], { month: "short", day: "numeric" });
+                row.innerHTML = `<div class="csrMeta"><strong>${escapeHtml(m.name)}</strong><span>${dt}</span></div><div class="csrText">${escapeHtml(m.msg.slice(0, 90))}</div>`;
+                row.onclick = () => {
+                    const el = document.querySelector(`[data-id="${m._id}"]`);
+                    if (el) {
+                        scrollToMessage(m._id);
+                        closeChatSearch();
+                    } else {
+                        showToast("Tap 'Load older messages' to jump further back");
+                    }
+                };
+                resBox.appendChild(row);
+            });
+            resBox.style.display = "flex";
+        } catch (err) {}
+    }, 250);
+}
+
+// ── PAGINATION (LOAD OLDER) ──
+function renderLoadOlderButton() {
+    const existing = document.getElementById("loadOlderBtn");
+    if (existing) existing.remove();
+    if (!hasMoreMessages) return;
+    const chat = document.getElementById("chat");
+    const btn = document.createElement("button");
+    btn.id = "loadOlderBtn";
+    btn.type = "button";
+    btn.className = "loadOlderBtn";
+    btn.innerText = "Load older messages";
+    btn.onclick = loadOlderMessages;
+    chat.insertBefore(btn, chat.firstChild);
+}
+
+async function loadOlderMessages() {
+    if (loadingOlder || !oldestMessageTime) return;
+    loadingOlder = true;
+    const btn = document.getElementById("loadOlderBtn");
+    if (btn) btn.innerText = "Loading...";
+    try {
+        const mode = isGroup ? "group" : (isDM ? "dm" : "general");
+        const target = isGroup ? groupTargetId : (isDM ? dmTarget : "");
+        const qs = new URLSearchParams({ mode, target, before: oldestMessageTime }).toString();
+        const r = await fetch(`/messages/history?${qs}`);
+        const data = await r.json();
+        const older = Array.isArray(data.messages) ? data.messages : [];
+        hasMoreMessages = Boolean(data.hasMore);
+        if (older.length > 0) {
+            oldestMessageTime = older[0].time;
+            const chat = document.getElementById("chat");
+            const prevHeight = chat.scrollHeight;
+            const prevTop = chat.scrollTop;
+            const frag = document.createDocumentFragment();
+            let prevLabel = "";
+            older.forEach(m => {
+                const lbl = getDateLabel(m.time);
+                if (lbl !== prevLabel) {
+                    prevLabel = lbl;
+                    const div = document.createElement("div");
+                    div.className = "dateDivider";
+                    div.innerHTML = `<span>${lbl}</span>`;
+                    frag.appendChild(div);
+                }
+                const t = new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                const node = buildMessageNode(m.name, m.msg, m.name === username, t, m._id, m.avatar, m.edited, m.reactions, m.replyTo, m.seenBy, m.type, m.callMeta);
+                frag.appendChild(node);
+            });
+            if (btn) btn.remove();
+            chat.insertBefore(frag, chat.firstChild);
+            renderLoadOlderButton();
+            chat.scrollTop = chat.scrollHeight - prevHeight + prevTop;
+        } else {
+            renderLoadOlderButton();
+        }
+    } catch (err) {
+        if (btn) btn.innerText = "Load older messages";
+    } finally {
+        loadingOlder = false;
+    }
+}
+
+// ── VOICE MESSAGES ──
+function formatRecTimer(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+async function startVoiceRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        showToast("Voice recording is not supported in this browser");
+        return;
+    }
+    try {
+        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceChunks = [];
+        voiceCancelled = false;
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? "audio/webm;codecs=opus"
+            : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : ""));
+        mediaRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
+        mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) voiceChunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+            if (voiceStream) {
+                voiceStream.getTracks().forEach(t => t.stop());
+                voiceStream = null;
+            }
+            if (voiceCancelled || voiceChunks.length === 0) return;
+            const ext = (mediaRecorder?.mimeType || "").includes("mp4") ? "m4a" : "webm";
+            const blob = new Blob(voiceChunks, { type: mediaRecorder?.mimeType || "audio/webm" });
+            showToast("Sending voice note...");
+            const fd = new FormData();
+            fd.append("image", blob, `voicenote_${Date.now()}.${ext}`);
+            try {
+                const res = await fetch("/upload", { method: "POST", body: fd });
+                const data = await res.json();
+                if (!data.success) { showToast("Voice upload failed"); return; }
+                emitOutgoingMessage(data.url);
+                showToast("Voice note sent!");
+            } catch (err) {
+                showToast("Voice upload error");
+            }
+        };
+        mediaRecorder.start();
+        voiceStartedAt = Date.now();
+        document.getElementById("recTimer").innerText = "00:00";
+        document.getElementById("inputBox").style.display = "none";
+        document.getElementById("voiceRecordingBar").style.display = "flex";
+        voiceTimerInterval = setInterval(() => {
+            const sec = Math.floor((Date.now() - voiceStartedAt) / 1000);
+            document.getElementById("recTimer").innerText = formatRecTimer(sec);
+        }, 500);
+    } catch (err) {
+        showToast("Allow microphone permission to record");
+    }
+}
+
+function stopVoiceUI() {
+    clearInterval(voiceTimerInterval);
+    voiceTimerInterval = null;
+    document.getElementById("voiceRecordingBar").style.display = "none";
+    document.getElementById("inputBox").style.display = "flex";
+}
+
+function cancelVoiceRecording() {
+    voiceCancelled = true;
+    stopVoiceUI();
+    if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+}
+
+function sendVoiceRecording() {
+    voiceCancelled = false;
+    stopVoiceUI();
+    if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
 }
 
 function getDateLabel(dateStr) {
@@ -738,46 +1411,82 @@ socket.on("loadMessages", (messages) => {
     const chat = document.getElementById("chat");
     chat.innerHTML = "";
     lastDateLabel = "";
+    oldestMessageTime = messages.length > 0 ? messages[0].time : null;
     messages.forEach((data) => {
         const t = new Date(data.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         insertDateDivider(getDateLabel(data.time));
-        renderMessage(data.name, data.msg, data.name === username, t, data._id, data.avatar, data.edited, data.reactions, data.replyTo);
+        renderMessage(data.name, data.msg, data.name === username, t, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
     });
+    renderLoadOlderButton();
     chat.scrollTop = chat.scrollHeight;
 });
 
 socket.on("message", (data) => {
     if (document.querySelector(`[data-id="${data._id}"]`)) return;
+    if (data.isGroup) {
+        const gKey = `group_${data.groupId}`;
+        if (!isGroup || groupTargetId !== String(data.groupId)) {
+            if (data.name !== username) {
+                unreadCounts[gKey] = (unreadCounts[gKey] || 0) + 1;
+                const badge = document.getElementById("badge-" + gKey);
+                if (badge) { badge.innerText = unreadCounts[gKey]; badge.style.display = "inline-flex"; }
+                if (!mutedChats.has(`group:${data.groupId}`)) playNotificationSound();
+            }
+            return;
+        }
+        insertDateDivider(getDateLabel(data.time || new Date()));
+        if (data.name !== username && !mutedChats.has(`group:${data.groupId}`)) playNotificationSound();
+        renderMessage(data.name, data.msg, data.name === username, null, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
+        return;
+    }
     const inDM = data.isDM;
     if (inDM && (!isDM || (dmTarget !== data.name && dmTarget !== data.to))) {
         if (data.name !== username) {
             unreadCounts[data.name] = (unreadCounts[data.name] || 0) + 1;
             const badge = document.getElementById("badge-" + data.name);
             if (badge) { badge.innerText = unreadCounts[data.name]; badge.style.display = "inline-flex"; }
-            playNotificationSound();
+            if (!mutedChats.has(`dm:${data.name}`)) playNotificationSound();
         }
         return;
     }
-    if (!inDM && (isDM || currentRoom !== data.room)) return;
+    if (!inDM && (isDM || isGroup || currentRoom !== data.room)) return;
     insertDateDivider(getDateLabel(data.time || new Date()));
-    if (data.name !== username) playNotificationSound();
-    renderMessage(data.name, data.msg, data.name === username, null, data._id, data.avatar, data.edited, data.reactions, data.replyTo);
+    const chatKey = inDM ? `dm:${data.name}` : "general";
+    if (data.name !== username && !mutedChats.has(chatKey)) playNotificationSound();
+    renderMessage(data.name, data.msg, data.name === username, null, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
+    if (inDM && data.name !== username && isDM && dmTarget === data.name) {
+        socket.emit("markSeen", { peer: data.name });
+    }
 });
 
-function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, replyTo) {
+function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta) {
     time = time || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const div = document.createElement("div");
     div.setAttribute("data-id", id || "");
     div.setAttribute("data-name", name);
 
+    // Call history pill
+    if (type === "call") {
+        const missed = callMeta?.status === "missed";
+        div.className = "callLogRow";
+        div.innerHTML = `<div class="callLogPill ${missed ? 'missed' : 'completed'}">
+            <i class="fas ${missed ? 'fa-phone-slash' : 'fa-video'}"></i>
+            <span>${escapeHtml(msg)}</span>
+            <span class="callLogTime">${time}</span>
+        </div>`;
+        return div;
+    }
+
     const safeName = escapeHtml(name);
     const quoteBlock = replyTo ? `<div class="quoteBlock" onclick="scrollToMessage('${escapeHtml(replyTo.id)}')">
         <div class="quoteAuthor">${escapeHtml(replyTo.name)}</div>
-        <div class="quoteMsg">${isAttachmentMessage(replyTo.msg) ? '📎 Attachment' : escapeHtml((replyTo.msg || '').substring(0, 80))}</div>
+        <div class="quoteMsg">${isAttachmentMessage(replyTo.msg) ? (/voicenote_/i.test(replyTo.msg) ? '🎤 Voice message' : '📎 Attachment') : escapeHtml((replyTo.msg || '').substring(0, 80))}</div>
     </div>` : "";
 
     const isCloudinary = isCloudinaryUrl(msg);
-    const isVideo = isCloudinary && msg.includes("/video/upload/");
+    const isVoice = isCloudinary && /voicenote_/i.test(msg);
+    const isAudio = isVoice || (isCloudinary && /\.(mp3|wav|ogg|m4a|aac)(\?|#|$)/i.test(msg));
+    const isVideo = isCloudinary && msg.includes("/video/upload/") && !isAudio;
     const isPdf = isCloudinary && /\.pdf(\?|#|$)/i.test(msg);
     const isImage = isCloudinary && msg.includes("/image/upload/") && !isPdf;
     const isDoc = isCloudinary && (msg.includes("/raw/upload/") || isPdf);
@@ -789,7 +1498,7 @@ function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, rep
     const menuBtn = `<button class="actionBtn menuDotBtn"
         data-id="${escapeHtml(id)}"
         data-is-me="${isMe}"
-        data-is-media="${isImage || isVideo || isDoc}"
+        data-is-media="${isImage || isVideo || isDoc || isAudio}"
         onclick="showMsgMenu(event, this)"
         title="More">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
@@ -799,7 +1508,13 @@ function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, rep
     let bubbleClass = "msg";
 
     if (isImage) {
-        mediaContent = `<img src="${escapeHtml(msg)}" style="max-width:280px;border-radius:12px;display:block;margin-top:4px;">`;
+        mediaContent = `<img src="${escapeHtml(msg)}" class="chatImgClickable" onclick="openLightbox('${escapeHtml(msg)}')" style="max-width:280px;border-radius:12px;display:block;margin-top:4px;cursor:zoom-in;">`;
+        bubbleClass = "msg msg-media-wrapper";
+    } else if (isAudio) {
+        mediaContent = `<div class="voiceNoteCard">
+            <span class="voiceNoteIcon"><i class="fas fa-microphone"></i></span>
+            <audio controls preload="metadata" src="${escapeHtml(msg)}"></audio>
+        </div>`;
         bubbleClass = "msg msg-media-wrapper";
     } else if (isVideo) {
         mediaContent = `<video controls style="max-width:280px;border-radius:12px;display:block;margin-top:4px;"><source src="${escapeHtml(msg)}"></video>`;
@@ -827,11 +1542,9 @@ function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, rep
                 <line x1="16" y1="17" x2="8" y2="17"></line>
             </svg>`;
 
-        const chosenIcon = isPdf ? pdfIcon : genericIcon;
-
         mediaContent = `
             <a href="${escapeHtml(msg)}" target="_blank" rel="noopener noreferrer" class="doc-card">
-                <div class="doc-icon-frame">${chosenIcon}</div>
+                <div class="doc-icon-frame">${isPdf ? pdfIcon : genericIcon}</div>
                 <div class="doc-meta">
                     <div class="doc-name">${escapeHtml(fileName)}</div>
                     <div class="doc-desc">Click to view/download</div>
@@ -847,13 +1560,18 @@ function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, rep
         ? `<img src="${escapeHtml(avatar)}" class="avatarCircle" style="object-fit:cover;">`
         : `<div class="avatarCircle">${initials}</div>`;
 
+    const isSeen = isMe && isDM && Array.isArray(seenBy) && seenBy.includes(dmTarget);
+    const ticksHTML = isMe && isDM
+        ? ` <span class="msgTicks ${isSeen ? 'seen' : ''}" title="${isSeen ? 'Seen' : 'Sent'}">${isSeen ? '✓✓' : '✓'}</span>`
+        : "";
+
     if (isMe) {
         div.classList.add("messageWrapper", "meWrapper");
         div.innerHTML = `
             <div class="msgRow">
                 <div class="bubbleCol">
                     ${quoteBlock}<div class="${bubbleClass} me">${mediaContent}</div>
-                    <span class="msgTime">${time}</span>
+                    <span class="msgTime">${time}${ticksHTML}</span>
                     <div class="reactionBar" id="reactions-${escapeHtml(id)}">${renderReactionBar(reactions, id)}</div>
                 </div>
                 <div class="msgActions meActions">${reactBtn}${menuBtn}</div>
@@ -872,7 +1590,11 @@ function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, rep
                 <div class="msgActions themActions">${reactBtn}${menuBtn}</div>
             </div>`;
     }
+    return div;
+}
 
+function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta) {
+    const div = buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta);
     const chat = document.getElementById("chat");
     const isAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 120;
     chat.appendChild(div);
@@ -897,13 +1619,22 @@ socket.on("messageDeleted", (data) => {
     if (el) { el.style.opacity = "0"; setTimeout(() => el.remove(), 200); }
 });
 
+function emitOutgoingMessage(msgText) {
+    if (isGroup && groupTargetId) {
+        socket.emit("groupMessage", { groupId: groupTargetId, msg: msgText, replyTo: replyingTo });
+    } else if (isDM && dmTarget) {
+        socket.emit("dm", { from: username, to: dmTarget, msg: msgText, replyTo: replyingTo });
+    } else {
+        socket.emit("message", { name: username, msg: msgText, room: currentRoom, replyTo: replyingTo });
+    }
+    cancelReply();
+}
+
 function sendMessage() {
     const input = document.getElementById("msg");
     if (!input.value.trim()) return;
-    if (isDM) socket.emit("dm", { from: username, to: dmTarget, msg: input.value, replyTo: replyingTo });
-    else socket.emit("message", { name: username, msg: input.value, room: currentRoom, replyTo: replyingTo });
+    emitOutgoingMessage(input.value);
     input.value = "";
-    cancelReply();
 }
 
 document.getElementById("imageInput").addEventListener("change", async function () {
@@ -916,9 +1647,7 @@ document.getElementById("imageInput").addEventListener("change", async function 
         const res = await fetch("/upload", { method: "POST", body: formData });
         const data = await res.json();
         if (!data.success) { showToast("Upload failed"); return; }
-        if (isDM) socket.emit("dm", { from: username, to: dmTarget, msg: data.url, replyTo: replyingTo });
-        else socket.emit("message", { name: username, msg: data.url, room: currentRoom, replyTo: replyingTo });
-        cancelReply();
+        emitOutgoingMessage(data.url);
         showToast("Uploaded!");
     } catch (err) { showToast("Upload error"); }
     this.value = "";
@@ -1113,7 +1842,7 @@ function updateCallHeader() {
     if (!livekitRoom) return;
     const total = livekitRoom.remoteParticipants.size + 1;
     if (activeCallIsGroup) {
-        titleEl.innerText = `General · ${total} in call`;
+        titleEl.innerText = `${groupTargetName || "General"} · ${total} in call`;
         dotEl.className = "call-live-dot live";
         hideWaitingOverlay();
         startCallTimer();
@@ -1361,10 +2090,13 @@ async function startVideoCall() {
     if (!isDM || !dmTarget) {
         try {
             activeCallPeer = null;
-            await joinLiveKitCall({ type: "general", roomName: currentRoom || "general", isGroup: true, isCaller: true });
-            showToast("Joined General call");
+            const callType = isGroup ? "group" : "general";
+            const callTarget = isGroup ? groupTargetId : "";
+            const callRoom = isGroup ? `group_${groupTargetId}` : (currentRoom || "general");
+            await joinLiveKitCall({ type: callType, target: callTarget, roomName: callRoom, isGroup: true, isCaller: true });
+            showToast(isGroup ? `Joined ${groupTargetName} call` : "Joined General call");
         } catch (err) {
-            console.error("General call error:", err);
+            console.error("Group call error:", err);
             endVideoCall(false, err.message || "Could not join group call");
         }
         return;
@@ -1560,7 +2292,11 @@ function toggleVideoZoom(event) {
 
 function openSettingsModal() {
     document.getElementById("settingsUsernameDisplay").innerText = username;
+    document.getElementById("settingsBioInput").value = userBio || "";
     document.getElementById("avatarUploadInput").value = "";
+    document.getElementById("changePwdSection").style.display = "none";
+    document.getElementById("currentPwdInput").value = "";
+    document.getElementById("newPwdInput").value = "";
     const preview = document.getElementById("modalAvatarPreview");
     if (userAvatar) {
         preview.innerText = "";
@@ -1584,7 +2320,7 @@ function previewAvatar(input) {
         const reader = new FileReader();
         reader.onload = function(e) {
             const preview = document.getElementById("modalAvatarPreview");
-            preview.innerText = ""; 
+            preview.innerText = "";
             preview.style.backgroundImage = `url('${e.target.result}')`;
             preview.style.backgroundSize = "cover";
             preview.style.backgroundPosition = "center";
@@ -1593,26 +2329,57 @@ function previewAvatar(input) {
     }
 }
 
-function saveUserProfile() {
-    const fileInput = document.getElementById("avatarUploadInput");
-    if (!fileInput.files[0]) {
-        closeSettingsModal();
+function togglePasswordSection() {
+    const sec = document.getElementById("changePwdSection");
+    sec.style.display = sec.style.display === "none" ? "block" : "none";
+}
+
+async function submitChangePassword() {
+    const currentPassword = document.getElementById("currentPwdInput").value.trim();
+    const newPassword = document.getElementById("newPwdInput").value.trim();
+    if (!currentPassword || !newPassword) {
+        showToast("Enter both current and new password");
         return;
     }
+    try {
+        const res = await fetch("/change-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ currentPassword, newPassword })
+        });
+        const data = await res.json();
+        if (data.success) {
+            showToast("Password updated!");
+            document.getElementById("currentPwdInput").value = "";
+            document.getElementById("newPwdInput").value = "";
+            document.getElementById("changePwdSection").style.display = "none";
+        } else {
+            showToast(data.error || "Could not update password");
+        }
+    } catch (err) {
+        showToast("Error connecting to server");
+    }
+}
+
+function saveUserProfile() {
+    const fileInput = document.getElementById("avatarUploadInput");
+    const bioVal = document.getElementById("settingsBioInput").value.trim();
     showToast("Saving Profile...");
     const formData = new FormData();
-    formData.append("avatar", fileInput.files[0]);
+    if (fileInput.files[0]) formData.append("avatar", fileInput.files[0]);
+    formData.append("bio", bioVal);
 
     fetch("/update-profile", { method: "POST", body: formData })
         .then(r => r.json())
         .then(data => {
             if (data.success) {
-                userAvatar = data.avatar;
+                if (data.avatar !== undefined) userAvatar = data.avatar;
+                if (data.bio !== undefined) userBio = data.bio;
                 showToast("Profile Updated!");
                 closeSettingsModal();
-                loadUsers(); 
+                loadUsers();
             } else {
-                showToast("Update failed");
+                showToast(data.error || "Update failed");
             }
         })
         .catch(() => showToast("Error connecting to server"));
@@ -1874,7 +2641,19 @@ function scrollToMessage(id) {
 // ── TYPING ──
 let typingTimeout;
 socket.on("userTyping", (data) => {
-    if (isDM && dmTarget === data.from) {
+    if (isGroup && data.groupId && groupTargetId === data.groupId) {
+        isRemoteTyping = true;
+        document.getElementById("chatHeaderStatus").innerText = `${data.from} is typing...`;
+        clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => {
+            isRemoteTyping = false;
+            const grp = groupsCache.find(g => String(g._id) === groupTargetId);
+            const cnt = grp ? (grp.members || []).length : 0;
+            document.getElementById("chatHeaderStatus").innerText = `${cnt} member${cnt === 1 ? "" : "s"}`;
+        }, 2000);
+        return;
+    }
+    if (isDM && dmTarget === data.from && !data.groupId) {
         isRemoteTyping = true;
         document.getElementById("chatHeaderStatus").innerText = "typing...";
         clearTimeout(typingTimeout);

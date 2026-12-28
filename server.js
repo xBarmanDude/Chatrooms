@@ -54,23 +54,25 @@ function escapeRegex(str) {
 const { AccessToken } = require("livekit-server-sdk");
 const webpush = require('web-push');
 
+const MONGODB_URI = process.env.MONGODB_URI || "mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0";
+const SESSION_SECRET = process.env.SESSION_SECRET || "chatapp_secret";
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || "BJcFZ9-DOXiATq4if51Pgw9eirLRgbE_fbkxOo4kb5LFY1kzi5vprKKIUU8mOpztltKGnvlD4LOEJnuD-HgXak8";
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "OjV_FojsHyiWNHkdH32YKGZTcoak259DmPlItc9dEB4";
+const VAPID_EMAIL = process.env.VAPID_EMAIL || "mailto:chatrooms@app.com";
 const LIVEKIT_URL = process.env.LIVEKIT_URL || "wss://chatrooms-hqgn1eok.livekit.cloud";
 const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "APIi5o7UJ55Rn6Y";
 const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "XZCFplSsfLoPFf5seePPtTkOhfYO546mBVTf1u6QOMrO";
-webpush.setVapidDetails(
-    'mailto:chatrooms@app.com',
-    'BJcFZ9-DOXiATq4if51Pgw9eirLRgbE_fbkxOo4kb5LFY1kzi5vprKKIUU8mOpztltKGnvlD4LOEJnuD-HgXak8',
-    'OjV_FojsHyiWNHkdH32YKGZTcoak259DmPlItc9dEB4'
-);
 
-mongoose.connect("mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0")
+webpush.setVapidDetails(VAPID_EMAIL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+mongoose.connect(MONGODB_URI)
     .then(() => console.log("MongoDB connected"))
     .catch((err) => console.error("MongoDB connection error:", err.message));
 
 cloudinary.config({
-    cloud_name: "dfdpgmrtz",
-    api_key: "149859293988411",
-    api_secret: "zTciMovkqHrtN6rVQNXjS3N_DL8"
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME || "dfdpgmrtz",
+    api_key: process.env.CLOUDINARY_API_KEY || "149859293988411",
+    api_secret: process.env.CLOUDINARY_API_SECRET || "zTciMovkqHrtN6rVQNXjS3N_DL8"
 });
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -82,21 +84,113 @@ const Message = mongoose.model("Message", new mongoose.Schema({
     room: String,
     to: String,
     isDM: { type: Boolean, default: false },
+    isGroup: { type: Boolean, default: false },
+    groupId: { type: String, default: "" },
+    type: { type: String, default: "text" }, // "text" | "call"
+    callMeta: {
+        status: String,      // "completed" | "missed"
+        durationSec: Number,
+        caller: String
+    },
+    seenBy: { type: [String], default: [] },
     time: { type: Date, default: Date.now },
-edited: { type: Boolean, default: false },
-reactions: { type: Map, of: [String], default: new Map() },
-replyTo: { id: String, name: String, msg: String }
+    edited: { type: Boolean, default: false },
+    reactions: { type: Map, of: [String], default: new Map() },
+    replyTo: { id: String, name: String, msg: String }
 }));
 
 const User = mongoose.model("User", new mongoose.Schema({
     username: { type: String, unique: true },
     password: String,
     avatar: { type: String, default: "" },
+    bio: { type: String, default: "" },
     contacts: { type: [String], default: [] },
     incomingRequests: { type: [String], default: [] },
     outgoingRequests: { type: [String], default: [] },
     lastSeen: Date
 }));
+
+const Group = mongoose.model("Group", new mongoose.Schema({
+    name: { type: String, required: true },
+    avatar: { type: String, default: "" },
+    creator: { type: String, required: true },
+    admins: { type: [String], default: [] },
+    members: { type: [String], default: [] },
+    createdAt: { type: Date, default: Date.now }
+}));
+
+const activeCallSessions = new Map(); // dmRoom -> { caller, peer, room, invitedAt, connectedAt }
+
+async function sendPushToUser(username, payloadObj) {
+    try {
+        const doc = await PushSub.findOne({ username });
+        const subs = doc?.subscriptions?.length
+            ? doc.subscriptions
+            : (doc?.subscription ? [doc.subscription] : []);
+        if (subs.length === 0) return;
+
+        const payload = JSON.stringify(payloadObj);
+        const aliveSubs = [];
+        for (const sub of subs) {
+            try {
+                await webpush.sendNotification(sub, payload);
+                aliveSubs.push(sub);
+            } catch (err) {
+                if (err.statusCode !== 410 && err.statusCode !== 404) {
+                    aliveSubs.push(sub);
+                }
+            }
+        }
+        if (aliveSubs.length !== subs.length) {
+            await PushSub.updateOne(
+                { username },
+                {
+                    subscriptions: aliveSubs,
+                    subscription: aliveSubs[aliveSubs.length - 1] || null
+                }
+            );
+        }
+    } catch (err) {
+        console.error("Push error:", err.message);
+    }
+}
+
+async function isGroupMember(groupId, username) {
+    if (!groupId || !username || !mongoose.isValidObjectId(groupId)) return null;
+    const group = await Group.findById(groupId).lean();
+    if (!group || !(group.members || []).includes(username)) return null;
+    return group;
+}
+
+async function recordCallLog(dmRoom, caller, peer, status, durationSec = 0) {
+    try {
+        const senderDoc = await User.findOne({ username: caller }, "avatar").lean();
+        const label = status === "completed"
+            ? `Video call · ${formatCallDurServer(durationSec)}`
+            : "Missed video call";
+        const newMsg = await Message.create({
+            name: caller,
+            avatar: senderDoc?.avatar || "",
+            msg: label,
+            room: dmRoom,
+            to: peer,
+            isDM: true,
+            type: "call",
+            callMeta: { status, durationSec, caller }
+        });
+        io.to(dmRoom).emit("message", newMsg);
+    } catch (err) {
+        console.error("recordCallLog error:", err);
+    }
+}
+
+function formatCallDurServer(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    if (m > 0) return `${m}m ${rem}s`;
+    return `${rem}s`;
+}
 
 async function getContactUsernames(me) {
     if (!me) return [];
@@ -151,11 +245,11 @@ const PushSub = mongoose.model("PushSub", new mongoose.Schema({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const sessionMiddleware = session({
-    secret: "chatapp_secret",
+    secret: SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
     store: new MongoStore({
-        mongoUrl: "mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0"
+        mongoUrl: MONGODB_URI
     }),
     cookie: { maxAge: 1000 * 60 * 60 * 24 * 7 }
 });
@@ -213,9 +307,9 @@ app.get("/logout", (req, res) => {
 });
 
 app.get("/session", async (req, res) => {
-    if (!req.session.username) return res.json({ username: "Anonymous", avatar: "" });
-    const user = await User.findOne({ username: req.session.username }, "avatar");
-    res.json({ username: req.session.username, avatar: user?.avatar || "" });
+    if (!req.session.username) return res.json({ username: "Anonymous", avatar: "", bio: "" });
+    const user = await User.findOne({ username: req.session.username }, "avatar bio").lean();
+    res.json({ username: req.session.username, avatar: user?.avatar || "", bio: user?.bio || "" });
 });
 
 app.get("/users", async (req, res) => {
@@ -225,12 +319,222 @@ app.get("/users", async (req, res) => {
         if (contactNames.length === 0) return res.json([]);
         const users = await User.find(
             { username: { $in: contactNames } },
-            "username avatar"
+            "username avatar bio"
         ).lean();
         res.json(users);
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Failed to load contacts" });
+    }
+});
+
+app.post("/clique/remove", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const target = (req.body.username || "").trim();
+        if (!target || target === me) return res.status(400).json({ error: "Invalid username" });
+        await Promise.all([
+            User.updateOne({ username: me }, { $pull: { contacts: target } }),
+            User.updateOne({ username: target }, { $pull: { contacts: me } })
+        ]);
+        emitToUser(me, "cliqueUpdated");
+        emitToUser(target, "cliqueUpdated");
+        await emitOnlineContactsTo(me);
+        await emitOnlineContactsTo(target);
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to remove from Clique" });
+    }
+});
+
+// ── GROUPS API ──
+app.get("/groups", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const groups = await Group.find({ members: req.session.username }).sort({ createdAt: -1 }).lean();
+        res.json(groups);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to load groups" });
+    }
+});
+
+app.post("/groups", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const name = (req.body.name || "").trim();
+        const requested = Array.isArray(req.body.members) ? req.body.members : [];
+        if (!name) return res.status(400).json({ error: "Group name is required" });
+        if (name.length > 40) return res.status(400).json({ error: "Group name must be 40 characters or fewer" });
+
+        const myContacts = new Set(await getContactUsernames(me));
+        const validMembers = requested.filter(m => typeof m === "string" && myContacts.has(m));
+        const uniqueMembers = Array.from(new Set([me, ...validMembers]));
+
+        const group = await Group.create({
+            name,
+            creator: me,
+            admins: [me],
+            members: uniqueMembers
+        });
+
+        const roomKey = `group_${group._id}`;
+        uniqueMembers.forEach(m => {
+            joinUserSocketsToRoom(m, roomKey);
+            emitToUser(m, "groupsUpdated");
+        });
+        res.json({ success: true, group });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to create group" });
+    }
+});
+
+app.get("/groups/:id", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const group = await isGroupMember(req.params.id, req.session.username);
+        if (!group) return res.status(404).json({ error: "Group not found" });
+        const memberDocs = await User.find({ username: { $in: group.members } }, "username avatar bio").lean();
+        res.json({ ...group, memberDetails: memberDocs });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to load group" });
+    }
+});
+
+app.post("/groups/:id/members", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const group = await isGroupMember(req.params.id, me);
+        if (!group) return res.status(404).json({ error: "Group not found" });
+        if (!(group.admins || []).includes(me)) return res.status(403).json({ error: "Only admins can add members" });
+
+        const target = (req.body.username || "").trim();
+        if (!target) return res.status(400).json({ error: "Username required" });
+        if (!(await areInClique(me, target))) {
+            return res.status(403).json({ error: "You can only add people from your Clique" });
+        }
+
+        await Group.updateOne({ _id: group._id }, { $addToSet: { members: target } });
+        const roomKey = `group_${group._id}`;
+        joinUserSocketsToRoom(target, roomKey);
+        const updated = await Group.findById(group._id).lean();
+        updated.members.forEach(m => emitToUser(m, "groupsUpdated"));
+        res.json({ success: true, group: updated });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to add member" });
+    }
+});
+
+app.delete("/groups/:id/members/:username", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const target = (req.params.username || "").trim();
+        const group = await isGroupMember(req.params.id, me);
+        if (!group) return res.status(404).json({ error: "Group not found" });
+        if (target !== me && !(group.admins || []).includes(me)) {
+            return res.status(403).json({ error: "Only admins can remove members" });
+        }
+
+        await Group.updateOne(
+            { _id: group._id },
+            { $pull: { members: target, admins: target } }
+        );
+        const updated = await Group.findById(group._id);
+        if (!updated || updated.members.length === 0) {
+            await Group.deleteOne({ _id: group._id });
+        } else if (updated.admins.length === 0) {
+            updated.admins = [updated.members[0]];
+            await updated.save();
+        }
+        const notifySet = new Set([...(group.members || []), target]);
+        notifySet.forEach(m => emitToUser(m, "groupsUpdated"));
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to remove member" });
+    }
+});
+
+app.post("/groups/:id/avatar", upload.single("avatar"), async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const group = await isGroupMember(req.params.id, me);
+        if (!group) return res.status(404).json({ error: "Group not found" });
+        if (!(group.admins || []).includes(me)) return res.status(403).json({ error: "Only admins can update group photo" });
+        if (!req.file) return res.status(400).json({ error: "No image provided" });
+
+        const result = await new Promise((resolve, reject) => {
+            cloudinary.uploader.upload_stream(
+                { folder: "group_avatars", resource_type: "image" },
+                (error, result) => { if (error) reject(error); else resolve(result); }
+            ).end(req.file.buffer);
+        });
+        await Group.updateOne({ _id: group._id }, { avatar: result.secure_url });
+        group.members.forEach(m => emitToUser(m, "groupsUpdated"));
+        res.json({ success: true, avatar: result.secure_url });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to upload group photo" });
+    }
+});
+
+// ── MESSAGE HISTORY (PAGINATION & IN-CHAT SEARCH) ──
+app.get("/messages/history", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Not logged in" });
+    try {
+        const me = req.session.username;
+        const mode = (req.query.mode || "general").trim();
+        const target = (req.query.target || "").trim();
+        const before = (req.query.before || "").trim();
+        const q = (req.query.q || "").trim();
+
+        let filter = {};
+        if (mode === "general") {
+            filter = { room: "general", isDM: false, isGroup: { $ne: true } };
+        } else if (mode === "dm") {
+            if (!target || !(await areInClique(me, target))) {
+                return res.status(403).json({ error: "Not in Clique" });
+            }
+            const dmRoom = [me, target].sort().join("_");
+            filter = { room: dmRoom, isDM: true };
+        } else if (mode === "group") {
+            const group = await isGroupMember(target, me);
+            if (!group) return res.status(403).json({ error: "Not a member of this group" });
+            filter = { room: `group_${group._id}`, isGroup: true };
+        } else {
+            return res.status(400).json({ error: "Invalid chat mode" });
+        }
+
+        if (q) {
+            filter.msg = { $regex: escapeRegex(q), $options: "i" };
+            filter.type = { $ne: "call" };
+            const results = await Message.find(filter).sort({ time: -1 }).limit(30).lean();
+            return res.json({ messages: results, hasMore: false });
+        }
+
+        if (before) {
+            const beforeDate = new Date(before);
+            if (!isNaN(beforeDate.getTime())) {
+                filter.time = { $lt: beforeDate };
+            }
+        }
+        const limit = 30;
+        const docs = await Message.find(filter).sort({ time: -1 }).limit(limit + 1).lean();
+        const hasMore = docs.length > limit;
+        const page = docs.slice(0, limit).reverse();
+        res.json({ messages: page, hasMore });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to fetch history" });
     }
 });
 
@@ -487,9 +791,19 @@ app.get("/api/livekit-token", async (req, res) => {
             }
             const clean = (s) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
             roomName = "dm_" + [clean(me), clean(target)].sort().join("__");
+        } else if (type === "group" && target) {
+            const group = await isGroupMember(target, me);
+            if (!group) return res.status(403).json({ error: "Not a member of this group" });
+            roomName = `group_${group._id}`;
         } else if (requestedRoom) {
-            // Supports future group rooms (e.g. group_<id>)
-            roomName = requestedRoom.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+            if (requestedRoom.startsWith("group_")) {
+                const gid = requestedRoom.slice("group_".length);
+                const group = await isGroupMember(gid, me);
+                if (!group) return res.status(403).json({ error: "Not a member of this group" });
+                roomName = `group_${group._id}`;
+            } else {
+                roomName = requestedRoom.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+            }
         } else {
             return res.status(400).json({ error: "Room or target is required" });
         }
@@ -517,26 +831,58 @@ app.get("/api/livekit-token", async (req, res) => {
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
     if (!req.session.username) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
-        if (!req.file) return res.status(400).json({ success: false, error: "No image file provided" });
-
-        const result = await new Promise((resolve, reject) => {
-            cloudinary.uploader.upload_stream(
-                { folder: "avatars", resource_type: "image" },
-                (error, result) => { if (error) reject(error); else resolve(result); }
-            ).end(req.file.buffer);
-        });
-
-        await User.updateOne({ username: req.session.username }, { avatar: result.secure_url });
+        const update = {};
+        if (typeof req.body.bio === "string") {
+            update.bio = req.body.bio.trim().slice(0, 120);
+        }
+        if (req.file) {
+            const result = await new Promise((resolve, reject) => {
+                cloudinary.uploader.upload_stream(
+                    { folder: "avatars", resource_type: "image" },
+                    (error, result) => { if (error) reject(error); else resolve(result); }
+                ).end(req.file.buffer);
+            });
+            update.avatar = result.secure_url;
+        }
+        if (Object.keys(update).length === 0) {
+            return res.json({ success: true });
+        }
+        await User.updateOne({ username: req.session.username }, { $set: update });
+        const userDoc = await User.findOne({ username: req.session.username }, "avatar bio").lean();
         io.emit("usersUpdated");
-        res.json({ success: true, avatar: result.secure_url });
+        res.json({ success: true, avatar: userDoc?.avatar || "", bio: userDoc?.bio || "" });
     } catch (err) {
         console.error(err);
-        res.status(500).json({ success: false });
+        res.status(500).json({ success: false, error: "Failed to update profile" });
+    }
+});
+
+app.post("/change-password", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ success: false, error: "Unauthorized" });
+    try {
+        const currentPassword = (req.body.currentPassword || "").trim();
+        const newPassword = (req.body.newPassword || "").trim();
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({ success: false, error: "Both current and new password are required" });
+        }
+        if (newPassword.length < 4) {
+            return res.status(400).json({ success: false, error: "New password must be at least 4 characters" });
+        }
+        const user = await User.findOne({ username: req.session.username });
+        if (!user) return res.status(404).json({ success: false, error: "User not found" });
+        const ok = await bcrypt.compare(currentPassword, user.password);
+        if (!ok) return res.json({ success: false, error: "Current password is incorrect" });
+        user.password = await bcrypt.hash(newPassword, 10);
+        await user.save();
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ success: false, error: "Failed to change password" });
     }
 });
 
 app.get('/vapid-public-key', (req, res) => {
-    res.json({ publicKey: 'BJcFZ9-DOXiATq4if51Pgw9eirLRgbE_fbkxOo4kb5LFY1kzi5vprKKIUU8mOpztltKGnvlD4LOEJnuD-HgXak8' });
+    res.json({ publicKey: VAPID_PUBLIC_KEY });
 });
 
 app.post('/subscribe', async (req, res) => {
@@ -569,11 +915,74 @@ io.on("connection", (socket) => {
     const getSocketUsername = () => socket.request?.session?.username || onlineUsers.get(socket.id) || "";
 
     socket.on("typing", async (data) => {
-        if (!data?.to) return;
         const from = getSocketUsername();
         if (!from) return;
+        if (data?.groupId) {
+            const group = await isGroupMember(data.groupId, from);
+            if (!group) return;
+            socket.to(`group_${group._id}`).emit("userTyping", { from, groupId: String(group._id) });
+            return;
+        }
+        if (!data?.to) return;
         if (!(await areInClique(from, data.to))) return;
         emitToUser(data.to, "userTyping", { from });
+    });
+
+    socket.on("subscribeAllGroups", async () => {
+        try {
+            const me = getSocketUsername();
+            if (!me) return;
+            const groups = await Group.find({ members: me }, "_id").lean();
+            groups.forEach(g => socket.join(`group_${g._id}`));
+        } catch (err) {
+            console.error("subscribeAllGroups error:", err);
+        }
+    });
+
+    socket.on("joinGroup", async (groupId) => {
+        try {
+            const me = getSocketUsername();
+            const group = await isGroupMember(groupId, me);
+            if (!group) {
+                socket.emit("loadMessages", []);
+                socket.emit("historyMeta", { hasMore: false });
+                return;
+            }
+            const roomKey = `group_${group._id}`;
+            socket.join(roomKey);
+            const docs = await Message.find({ room: roomKey, isGroup: true })
+                .sort({ time: -1 })
+                .limit(51);
+            const hasMore = docs.length > 50;
+            socket.emit("loadMessages", docs.slice(0, 50).reverse());
+            socket.emit("historyMeta", { hasMore });
+        } catch (err) {
+            console.error("joinGroup error:", err);
+        }
+    });
+
+    socket.on("markSeen", async ({ peer }) => {
+        try {
+            const me = getSocketUsername();
+            if (!me || !peer || !(await areInClique(me, peer))) return;
+            const dmRoom = [me.trim(), peer.trim()].sort().join("_");
+            const unseen = await Message.find(
+                { room: dmRoom, isDM: true, name: peer, seenBy: { $ne: me } },
+                "_id"
+            ).lean();
+            if (unseen.length === 0) return;
+            const ids = unseen.map(m => m._id);
+            await Message.updateMany(
+                { _id: { $in: ids } },
+                { $addToSet: { seenBy: me } }
+            );
+            emitToUser(peer, "messagesSeen", {
+                peer: me,
+                messageIds: ids.map(String)
+            });
+        } catch (err) {
+            console.error("markSeen error:", err);
+        }
     });
 
     socket.on("subscribeAllDMs", async (myUsername) => {
@@ -646,17 +1055,31 @@ io.on("connection", (socket) => {
         if (!to || !room) return;
         const caller = getSocketUsername() || from;
         if (!(await areInClique(caller, to))) return;
+        const dmRoom = [caller.trim(), to.trim()].sort().join("_");
         if (!isUserOnline(to)) {
             socket.emit("call-unavailable", { to, reason: "User is offline" });
+            await recordCallLog(dmRoom, caller, to, "missed", 0);
+            await sendPushToUser(to, {
+                title: `📞 Missed video call`,
+                body: `${caller} tried to call you`
+            });
             return;
         }
+        activeCallSessions.set(dmRoom, { caller, peer: to, room: dmRoom, invitedAt: Date.now(), connectedAt: null });
         emitToUser(to, "call-invite", { from: caller, room });
+        sendPushToUser(to, {
+            title: `📞 ${caller} is calling...`,
+            body: "Tap to answer the video call"
+        });
     });
 
     socket.on("call-accept", async ({ to, from, room }) => {
         if (!to || !room) return;
         const accepter = getSocketUsername() || from;
         if (!(await areInClique(accepter, to))) return;
+        const dmRoom = [accepter.trim(), to.trim()].sort().join("_");
+        const sessionInfo = activeCallSessions.get(dmRoom);
+        if (sessionInfo) sessionInfo.connectedAt = Date.now();
         emitToUser(to, "call-accepted", { from: accepter, room });
     });
 
@@ -664,6 +1087,12 @@ io.on("connection", (socket) => {
         if (!to) return;
         const rejecter = getSocketUsername() || from;
         if (!(await areInClique(rejecter, to))) return;
+        const dmRoom = [rejecter.trim(), to.trim()].sort().join("_");
+        const info = activeCallSessions.get(dmRoom);
+        activeCallSessions.delete(dmRoom);
+        if (info && !info.connectedAt) {
+            await recordCallLog(dmRoom, info.caller, info.peer, "missed", 0);
+        }
         emitToUser(to, "call-rejected", { from: rejecter, room });
     });
 
@@ -671,6 +1100,17 @@ io.on("connection", (socket) => {
         if (!to) return;
         const ender = getSocketUsername() || from;
         if (!(await areInClique(ender, to))) return;
+        const dmRoom = [ender.trim(), to.trim()].sort().join("_");
+        const info = activeCallSessions.get(dmRoom);
+        activeCallSessions.delete(dmRoom);
+        if (info) {
+            if (info.connectedAt) {
+                const dur = Math.max(1, Math.round((Date.now() - info.connectedAt) / 1000));
+                await recordCallLog(dmRoom, info.caller, info.peer, "completed", dur);
+            } else {
+                await recordCallLog(dmRoom, info.caller, info.peer, "missed", 0);
+            }
+        }
         emitToUser(to, "call-ended", { from: ender, room });
     });
 
@@ -685,10 +1125,12 @@ io.on("connection", (socket) => {
         try {
             const targetRoom = room || "general";
             socket.join(targetRoom);
-            const messages = await Message.find({ room: targetRoom, isDM: false })
+            const docs = await Message.find({ room: targetRoom, isDM: false, isGroup: { $ne: true } })
                 .sort({ time: -1 })
-                .limit(50);
-            socket.emit("loadMessages", messages.reverse());
+                .limit(51);
+            const hasMore = docs.length > 50;
+            socket.emit("loadMessages", docs.slice(0, 50).reverse());
+            socket.emit("historyMeta", { hasMore });
         } catch (err) {
             console.error("joinRoom error:", err);
         }
@@ -723,10 +1165,12 @@ io.on("connection", (socket) => {
             }
             const dmRoom = [from.trim(), to.trim()].sort().join("_");
             socket.join(dmRoom);
-            const messages = await Message.find({ room: dmRoom, isDM: true })
+            const docs = await Message.find({ room: dmRoom, isDM: true })
                 .sort({ time: -1 })
-                .limit(50);
-            socket.emit("loadMessages", messages.reverse());
+                .limit(51);
+            const hasMore = docs.length > 50;
+            socket.emit("loadMessages", docs.slice(0, 50).reverse());
+            socket.emit("historyMeta", { hasMore });
         } catch (err) {
             console.error("joinDM error:", err);
         }
@@ -763,41 +1207,60 @@ io.on("connection", (socket) => {
             io.to(dmRoom).emit("message", newMsg);
 
             if (!isUserOnline(to)) {
-                const recipientSub = await PushSub.findOne({ username: to });
-                const subs = recipientSub?.subscriptions?.length
-                    ? recipientSub.subscriptions
-                    : (recipientSub?.subscription ? [recipientSub.subscription] : []);
-                if (subs.length > 0) {
-                    const payload = JSON.stringify({
-                        title: `💬 ${from}`,
-                        body: msg.startsWith("https://")
-                            ? "📎 Sent an attachment"
-                            : (msg.length > 60 ? msg.substring(0, 60) + "..." : msg)
-                    });
-                    const aliveSubs = [];
-                    for (const sub of subs) {
-                        try {
-                            await webpush.sendNotification(sub, payload);
-                            aliveSubs.push(sub);
-                        } catch (err) {
-                            if (err.statusCode !== 410 && err.statusCode !== 404) {
-                                aliveSubs.push(sub);
-                            }
-                        }
-                    }
-                    if (aliveSubs.length !== subs.length) {
-                        await PushSub.updateOne(
-                            { username: to },
-                            {
-                                subscriptions: aliveSubs,
-                                subscription: aliveSubs[aliveSubs.length - 1] || null
-                            }
-                        );
-                    }
-                }
+                const isVoice = /voicenote_/i.test(msg);
+                const body = isVoice
+                    ? "🎤 Sent a voice message"
+                    : msg.startsWith("https://")
+                        ? "📎 Sent an attachment"
+                        : (msg.length > 60 ? msg.substring(0, 60) + "..." : msg);
+                await sendPushToUser(to, { title: `💬 ${from}`, body });
             }
         } catch (err) {
             console.error("dm error:", err);
+        }
+    });
+
+    socket.on("groupMessage", async (data) => {
+        try {
+            const me = getSocketUsername();
+            const groupId = (data?.groupId || "").trim();
+            const msg = (data?.msg || "").trim();
+            if (!me || !groupId || !msg) return;
+
+            const group = await isGroupMember(groupId, me);
+            if (!group) return;
+
+            const roomKey = `group_${group._id}`;
+            const userDoc = await User.findOne({ username: me }, "avatar").lean();
+            const newMsg = await Message.create({
+                name: me,
+                avatar: userDoc?.avatar || "",
+                msg,
+                room: roomKey,
+                isDM: false,
+                isGroup: true,
+                groupId: String(group._id),
+                replyTo: data.replyTo || null
+            });
+
+            io.to(roomKey).emit("message", newMsg);
+
+            const isVoice = /voicenote_/i.test(msg);
+            const preview = isVoice
+                ? "🎤 Voice message"
+                : msg.startsWith("https://")
+                    ? "📎 Attachment"
+                    : (msg.length > 60 ? msg.substring(0, 60) + "..." : msg);
+            for (const member of group.members) {
+                if (member !== me && !isUserOnline(member)) {
+                    sendPushToUser(member, {
+                        title: `👥 ${group.name}`,
+                        body: `${me}: ${preview}`
+                    });
+                }
+            }
+        } catch (err) {
+            console.error("groupMessage error:", err);
         }
     });
 
@@ -845,6 +1308,19 @@ io.on("connection", (socket) => {
                 await User.updateOne({ username }, { lastSeen: new Date() });
             } catch (err) {
                 console.error("lastSeen update error:", err);
+            }
+            for (const [dmRoom, info] of activeCallSessions.entries()) {
+                if (info.caller === username || info.peer === username) {
+                    activeCallSessions.delete(dmRoom);
+                    const other = info.caller === username ? info.peer : info.caller;
+                    emitToUser(other, "call-ended", { from: username, room: dmRoom });
+                    if (info.connectedAt) {
+                        const dur = Math.max(1, Math.round((Date.now() - info.connectedAt) / 1000));
+                        await recordCallLog(dmRoom, info.caller, info.peer, "completed", dur);
+                    } else {
+                        await recordCallLog(dmRoom, info.caller, info.peer, "missed", 0);
+                    }
+                }
             }
             await broadcastPresenceFor(username);
         }
