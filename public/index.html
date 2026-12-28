@@ -190,17 +190,7 @@
             <button id="saveSettingsBtn" onclick="saveUserProfile()">Save Profile</button>
             <div class="settingsDivider"></div>
             <button type="button" class="togglePwdBtn" onclick="togglePasswordSection()">Change Password</button>
-            <div id="changePwdSection" style="display:none">
-                <div class="settingsField">
-                    <label for="currentPwdInput">Current password</label>
-                    <input id="currentPwdInput" type="password" placeholder="Current password">
-                </div>
-                <div class="settingsField">
-                    <label for="newPwdInput">New password</label>
-                    <input id="newPwdInput" type="password" placeholder="New password (min 4 chars)">
-                </div>
-                <button type="button" class="secondaryGlassBtn" onclick="submitChangePassword()">Update Password</button>
-            </div>
+            <div id="changePwdSection" style="display:none"></div>
         </div>
     </div>
 </div>
@@ -2349,9 +2339,9 @@ function openSettingsModal() {
     document.getElementById("settingsUsernameDisplay").innerText = username;
     document.getElementById("settingsBioInput").value = userBio || "";
     document.getElementById("avatarUploadInput").value = "";
-    document.getElementById("changePwdSection").style.display = "none";
-    document.getElementById("currentPwdInput").value = "";
-    document.getElementById("newPwdInput").value = "";
+    const pwdSec = document.getElementById("changePwdSection");
+    pwdSec.style.display = "none";
+    pwdSec.innerHTML = "";
     const preview = document.getElementById("modalAvatarPreview");
     if (userAvatar) {
         preview.innerText = "";
@@ -2367,6 +2357,9 @@ function openSettingsModal() {
 
 function closeSettingsModal() {
     document.getElementById("avatarUploadInput").value = "";
+    const pwdSec = document.getElementById("changePwdSection");
+    pwdSec.style.display = "none";
+    pwdSec.innerHTML = "";
     document.getElementById("settingsModal").style.display = "none";
 }
 
@@ -2386,12 +2379,31 @@ function previewAvatar(input) {
 
 function togglePasswordSection() {
     const sec = document.getElementById("changePwdSection");
-    sec.style.display = sec.style.display === "none" ? "block" : "none";
+    if (sec.style.display === "none") {
+        // Dynamically mount password inputs only when opened so Chrome never treats search as a login field
+        sec.innerHTML = `
+            <div class="settingsField">
+                <label for="currentPwdInput">Current password</label>
+                <input id="currentPwdInput" type="password" autocomplete="current-password" placeholder="Current password">
+            </div>
+            <div class="settingsField">
+                <label for="newPwdInput">New password</label>
+                <input id="newPwdInput" type="password" autocomplete="new-password" placeholder="New password (min 4 chars)">
+            </div>
+            <button type="button" class="secondaryGlassBtn" onclick="submitChangePassword()">Update Password</button>
+        `;
+        sec.style.display = "block";
+    } else {
+        sec.style.display = "none";
+        sec.innerHTML = "";
+    }
 }
 
 async function submitChangePassword() {
-    const currentPassword = document.getElementById("currentPwdInput").value.trim();
-    const newPassword = document.getElementById("newPwdInput").value.trim();
+    const curEl = document.getElementById("currentPwdInput");
+    const newEl = document.getElementById("newPwdInput");
+    const currentPassword = (curEl?.value || "").trim();
+    const newPassword = (newEl?.value || "").trim();
     if (!currentPassword || !newPassword) {
         showToast("Enter both current and new password");
         return;
@@ -2405,9 +2417,9 @@ async function submitChangePassword() {
         const data = await res.json();
         if (data.success) {
             showToast("Password updated!");
-            document.getElementById("currentPwdInput").value = "";
-            document.getElementById("newPwdInput").value = "";
-            document.getElementById("changePwdSection").style.display = "none";
+            const sec = document.getElementById("changePwdSection");
+            sec.style.display = "none";
+            sec.innerHTML = "";
         } else {
             showToast(data.error || "Could not update password");
         }
