@@ -22,28 +22,59 @@
     <div class="ambientNoise"></div>
 </div>
 <div id="appContainer">
+    <!-- ZONE 1: FLOATING SPATIAL COMMAND RAIL (desktop left / mobile bottom dock) -->
+    <nav id="navRail" aria-label="Primary navigation">
+        <button class="railBrand" type="button" onclick="switchToGeneral()" title="Clique — General">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </button>
+
+        <div class="railDivider"></div>
+
+        <button id="railGeneralBtn" class="railBtn active" type="button" onclick="railSelect('general')" title="General Channel" aria-label="General">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span class="railLabel">General</span>
+        </button>
+
+        <button id="railGroupsBtn" class="railBtn" type="button" onclick="railSelect('groups')" title="Groups" aria-label="Groups">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span class="railLabel">Groups</span>
+        </button>
+
+        <button id="railCliqueBtn" class="railBtn" type="button" onclick="railSelect('clique')" title="Your Clique" aria-label="Clique">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span id="railReqBadge" class="railBadge" style="display:none">0</span>
+            <span class="railLabel">Clique</span>
+        </button>
+
+        <button class="railBtn railAccentBtn" type="button" onclick="openCreateGroupModal()" title="New Group" aria-label="New Group">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span class="railLabel">New</span>
+        </button>
+
+        <div class="railSpacer"></div>
+
+        <button id="railInspectorBtn" class="railBtn railDesktopOnly" type="button" onclick="toggleInspector()" title="Toggle Room Inspector" aria-label="Toggle Inspector">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </button>
+
+        <button id="railAvatarBtn" class="railAvatarBtn" type="button" onclick="openSettingsModal()" title="Account Settings" aria-label="Settings">
+            <span id="railAvatarInner">ME</span>
+        </button>
+
+        <button class="railBtn railLogoutBtn railDesktopOnly" type="button" onclick="window.location.href='/logout'" title="Logout" aria-label="Logout">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+    </nav>
+
+    <!-- ZONE 2: FLOATING CONVERSATION DECK -->
     <div id="sidebar">
         <div id="sidebarTop">
             <div id="sidebarHeader">
-                <span class="brandMark">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                </span>
                 <span>Clique</span>
+                <span class="liveChip"><span class="liveChipDot"></span>LIVE</span>
             </div>
         </div>
-        <div class="sectionLabel">CHANNELS</div>
-        <div class="sidebarItem active" id="generalChannel" onclick="switchToGeneral()">
-            <span class="itemIcon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            </span>
-            <span class="itemLabel">General</span>
-        </div>
-        <div class="sectionLabel sectionLabelRow">
-            <span>GROUPS</span>
-            <button class="sectionAddBtn" type="button" onclick="openCreateGroupModal()" title="Create Group" aria-label="Create Group">+</button>
-        </div>
-        <div id="groupList"></div>
-        <div class="sectionLabel">YOUR CLIQUE</div>
+
         <div id="userSearchWrap">
             <div id="userSearchBox">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -52,35 +83,60 @@
             </div>
             <div id="searchResults" style="display:none"></div>
         </div>
-        <div id="cliqueRequestsSection" style="display:none">
-            <div class="requestsHeader">
-                <span>REQUESTS</span>
-                <span id="requestsCount" class="requestsCountBadge">0</span>
+
+        <!-- Horizontal active/quick jump story strip -->
+        <div id="quickStrip" class="quickStrip" style="display:none"></div>
+
+        <div class="deckScroll">
+            <div class="sectionLabel">01 // CHANNEL</div>
+            <div class="sidebarItem active" id="generalChannel" onclick="switchToGeneral()">
+                <span class="itemIcon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                </span>
+                <span class="itemLabel">General</span>
             </div>
-            <div id="requestsList"></div>
+
+            <div class="sectionLabel sectionLabelRow" id="groupsSectionAnchor">
+                <span>02 // GROUPS</span>
+                <button class="sectionAddBtn" type="button" onclick="openCreateGroupModal()" title="Create Group" aria-label="Create Group">+</button>
+            </div>
+            <div id="groupList"></div>
+
+            <div id="cliqueRequestsSection" style="display:none">
+                <div class="requestsHeader">
+                    <span>INVITES</span>
+                    <span id="requestsCount" class="requestsCountBadge">0</span>
+                </div>
+                <div id="requestsList"></div>
+            </div>
+
+            <div class="sectionLabel" id="cliqueSectionAnchor">03 // CLIQUE</div>
+            <div id="userList"></div>
         </div>
-        <div id="userList"></div>
-        <div id="sidebarBottom">
+
+        <div id="sidebarBottom" class="mobileOnlyBottom">
             <div id="settingsBtn" onclick="openSettingsModal()">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 <span>Settings</span>
             </div>
             <div id="logoutBtn" onclick="window.location.href='/logout'">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                 <span>Logout</span>
             </div>
         </div>
     </div>
 
+    <!-- ZONE 3: BORDERLESS SPATIAL CHAT STAGE -->
     <div id="main">
         <div id="chatHeader">
             <div id="chatHeaderLeft">
                 <button id="mobileBackBtn" class="headerBtn" type="button" onclick="closeMobileChat()" title="Back" aria-label="Back to chats">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
                 </button>
+                <div id="chatHeaderAvatar" class="headerAvatarPill">🌐</div>
                 <div id="chatHeaderText">
-                    <div id="chatHeaderName">🌐 General</div>
-                    <div id="chatHeaderStatus"></div>
+                    <div id="chatHeaderName">General</div>
+                    <div id="chatHeaderStatus">Public channel</div>
                 </div>
             </div>
             <div id="chatHeaderRight">
@@ -93,8 +149,9 @@
                 <button id="chatInfoBtn" class="headerBtn" type="button" onclick="openChatInfo()" title="Chat info" aria-label="Chat info" style="display:none">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                 </button>
-                <button class="headerBtn" onclick="startVideoCall()" title="Video Call" aria-label="Video Call">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
+                <button class="headerCallCta" onclick="startVideoCall()" title="Video Call" aria-label="Video Call">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
+                    <span class="callCtaText">Call</span>
                 </button>
             </div>
         </div>
@@ -144,6 +201,48 @@
             </div>
         </div>
     </div>
+
+    <!-- ZONE 4: FLOATING LIVE CONTEXT INSPECTOR (wide desktop) -->
+    <aside id="contextInspector" aria-label="Room inspector">
+        <div class="inspectorHero">
+            <div id="inspAvatar" class="inspAvatar">🌐</div>
+            <div id="inspTitle" class="inspTitle">General</div>
+            <div id="inspSub" class="inspSub">Public channel</div>
+            <div id="inspBio" class="inspBio">Open space for everyone on Clique.</div>
+            <div class="inspActionGrid">
+                <button type="button" class="inspActionBtn" onclick="startVideoCall()">
+                    <i class="fas fa-video"></i><span>Call</span>
+                </button>
+                <button type="button" class="inspActionBtn" onclick="toggleChatSearch()">
+                    <i class="fas fa-search"></i><span>Search</span>
+                </button>
+                <button type="button" class="inspActionBtn" onclick="toggleMuteCurrentChat()">
+                    <i class="fas fa-bell"></i><span>Mute</span>
+                </button>
+                <button type="button" class="inspActionBtn" id="inspInfoAction" onclick="openChatInfo()" style="display:none">
+                    <i class="fas fa-sliders-h"></i><span>Manage</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="inspectorStats">
+            <div class="statCard">
+                <span id="inspMsgCount" class="statVal">0</span>
+                <span class="statLbl">Loaded</span>
+            </div>
+            <div class="statCard">
+                <span id="inspMediaCount" class="statVal">0</span>
+                <span class="statLbl">Media</span>
+            </div>
+        </div>
+
+        <div class="inspectorSection">
+            <div class="sectionLabel" style="padding:0 0 10px;">SHARED MEDIA</div>
+            <div id="inspMediaGrid" class="inspMediaGrid">
+                <div class="inspEmptyMedia">Photos shared here appear automatically.</div>
+            </div>
+        </div>
+    </aside>
 </div>
 
 <div id="callPopup">
@@ -197,6 +296,7 @@
             <div class="settingsDivider"></div>
             <button type="button" id="togglePwdBtn" class="togglePwdBtn" onclick="togglePasswordSection()">Change Password</button>
             <div id="changePwdSection" style="display:none"></div>
+            <button type="button" class="dangerGlassBtn" onclick="window.location.href='/logout'" style="margin-top:8px;">Sign Out</button>
         </div>
     </div>
 </div>
@@ -465,6 +565,8 @@ fetch("/session")
         userBio = data.bio || "";
         userEmail = data.email || "";
         userHasPassword = data.hasPassword !== false;
+        updateMyRailAvatar();
+        updateContextInspector();
         socket.emit("userOnline", username);
         socket.emit("subscribeAllDMs", username);
         socket.emit("subscribeAllGroups");
@@ -528,6 +630,8 @@ function loadUsers() {
                 list.appendChild(div);
             });
             updateDMHeaderStatus();
+            updateQuickStrip();
+            updateContextInspector();
         })
         .catch(() => {});
 }
@@ -638,7 +742,17 @@ async function loadCliqueRequests() {
         const section = document.getElementById("cliqueRequestsSection");
         const list = document.getElementById("requestsList");
         const badge = document.getElementById("requestsCount");
+        const railBadge = document.getElementById("railReqBadge");
         const incoming = Array.isArray(data?.incoming) ? data.incoming : [];
+
+        if (railBadge) {
+            if (incoming.length > 0) {
+                railBadge.innerText = incoming.length;
+                railBadge.style.display = "inline-flex";
+            } else {
+                railBadge.style.display = "none";
+            }
+        }
 
         if (incoming.length === 0) {
             section.style.display = "none";
@@ -903,12 +1017,15 @@ function switchToGeneral() {
     currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
     closeChatSearch();
     document.getElementById("chat").innerHTML = "";
-    document.getElementById("chatHeaderName").innerText = "🌐 General";
-    document.getElementById("chatHeaderStatus").innerText = "";
+    document.getElementById("chatHeaderName").innerText = "General";
+    document.getElementById("chatHeaderStatus").innerText = "Public channel";
     document.getElementById("chatInfoBtn").style.display = "none";
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     document.getElementById("generalChannel").classList.add("active");
+    setActiveRail("general");
+    updateHeaderAvatar("🌐", "");
     updateMuteBtnUI();
+    updateContextInspector();
     openMobileChat();
     socket.emit("joinRoom", currentRoom);
 }
@@ -920,13 +1037,17 @@ function openDM(target, el) {
     document.getElementById("chat").innerHTML = "";
     document.getElementById("chatHeaderName").innerText = target;
     document.getElementById("chatInfoBtn").style.display = "flex";
+    const contact = contactsCache.find(c => c.username === target);
+    updateHeaderAvatar(target.slice(0, 2).toUpperCase(), contact?.avatar || "");
     updateDMHeaderStatus();
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     if (el) el.classList.add("active");
+    setActiveRail("clique");
     unreadCounts[target] = 0;
     const badge = document.getElementById("badge-" + target);
     if (badge) badge.style.display = "none";
     updateMuteBtnUI();
+    updateContextInspector();
     openMobileChat();
     socket.emit("joinDM", { from: username, to: target });
     socket.emit("markSeen", { peer: target });
@@ -943,15 +1064,161 @@ function openGroup(group, el) {
     document.getElementById("chatHeaderName").innerText = group.name;
     document.getElementById("chatHeaderStatus").innerText = `${(group.members || []).length} member${(group.members || []).length === 1 ? "" : "s"}`;
     document.getElementById("chatInfoBtn").style.display = "flex";
+    updateHeaderAvatar((group.name || "GR").slice(0, 2).toUpperCase(), group.avatar || "");
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     if (el) el.classList.add("active");
+    setActiveRail("groups");
     const key = `group_${groupTargetId}`;
     unreadCounts[key] = 0;
     const badge = document.getElementById("badge-" + key);
     if (badge) badge.style.display = "none";
     updateMuteBtnUI();
+    updateContextInspector();
     openMobileChat();
     socket.emit("joinGroup", groupTargetId);
+}
+
+// ── SPATIAL RAIL, QUICK STRIP & LIVE INSPECTOR ──
+function setActiveRail(tab) {
+    ["railGeneralBtn", "railGroupsBtn", "railCliqueBtn"].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.classList.remove("active");
+    });
+    const map = { general: "railGeneralBtn", groups: "railGroupsBtn", clique: "railCliqueBtn" };
+    const targetBtn = document.getElementById(map[tab]);
+    if (targetBtn) targetBtn.classList.add("active");
+}
+
+function railSelect(tab) {
+    setActiveRail(tab);
+    closeMobileChat();
+    if (tab === "general") {
+        switchToGeneral();
+    } else if (tab === "groups") {
+        const anchor = document.getElementById("groupsSectionAnchor");
+        if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (tab === "clique") {
+        const anchor = document.getElementById("cliqueSectionAnchor");
+        if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+}
+
+function toggleInspector() {
+    document.getElementById("appContainer").classList.toggle("inspector-hidden");
+    const btn = document.getElementById("railInspectorBtn");
+    if (btn) btn.classList.toggle("active");
+}
+
+function updateMyRailAvatar() {
+    const inner = document.getElementById("railAvatarInner");
+    if (!inner || !username) return;
+    if (userAvatar) {
+        inner.innerHTML = `<img src="${escapeHtml(userAvatar)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">`;
+    } else {
+        inner.innerText = username.slice(0, 2).toUpperCase();
+    }
+}
+
+function updateHeaderAvatar(label, avatarUrl) {
+    const el = document.getElementById("chatHeaderAvatar");
+    if (!el) return;
+    if (avatarUrl) {
+        el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">`;
+    } else {
+        el.innerText = label;
+    }
+}
+
+function updateQuickStrip() {
+    const strip = document.getElementById("quickStrip");
+    if (!strip) return;
+    const onlineContacts = contactsCache.filter(u => onlineUsers.includes(u.username));
+    const items = onlineContacts.length > 0 ? onlineContacts.slice(0, 8) : contactsCache.slice(0, 8);
+    if (items.length === 0) {
+        strip.style.display = "none";
+        strip.innerHTML = "";
+        return;
+    }
+    strip.innerHTML = "";
+    items.forEach(u => {
+        const isOnline = onlineUsers.includes(u.username);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `storyOrb ${isOnline ? "online" : ""}`;
+        btn.title = u.username;
+        const inner = u.avatar
+            ? `<img src="${escapeHtml(u.avatar)}" alt="">`
+            : `<span>${escapeHtml(u.username.slice(0, 2).toUpperCase())}</span>`;
+        btn.innerHTML = `<div class="storyRing">${inner}</div><span class="storyName">${escapeHtml(u.username)}</span>`;
+        btn.onclick = () => {
+            const el = document.getElementById("dm-" + u.username);
+            openDM(u.username, el);
+        };
+        strip.appendChild(btn);
+    });
+    strip.style.display = "flex";
+}
+
+function updateContextInspector() {
+    const avatarEl = document.getElementById("inspAvatar");
+    const titleEl = document.getElementById("inspTitle");
+    const subEl = document.getElementById("inspSub");
+    const bioEl = document.getElementById("inspBio");
+    const infoBtn = document.getElementById("inspInfoAction");
+    if (!avatarEl || !titleEl) return;
+
+    if (isGroup && groupTargetId) {
+        const g = groupsCache.find(x => String(x._id) === groupTargetId);
+        const gName = g?.name || groupTargetName || "Group";
+        if (g?.avatar) avatarEl.innerHTML = `<img src="${escapeHtml(g.avatar)}" alt="">`;
+        else avatarEl.innerText = gName.slice(0, 2).toUpperCase();
+        titleEl.innerText = gName;
+        subEl.innerText = `${(g?.members || []).length} members · Private group`;
+        bioEl.innerText = "Invite-only group space with instant video calls.";
+        if (infoBtn) infoBtn.style.display = "flex";
+    } else if (isDM && dmTarget) {
+        const c = contactsCache.find(x => x.username === dmTarget);
+        const isOnline = onlineUsers.includes(dmTarget);
+        if (c?.avatar) avatarEl.innerHTML = `<img src="${escapeHtml(c.avatar)}" alt="">`;
+        else avatarEl.innerText = dmTarget.slice(0, 2).toUpperCase();
+        titleEl.innerText = dmTarget;
+        subEl.innerText = isOnline ? "Online now" : (lastSeenData[dmTarget] ? `Last seen ${formatLastSeen(lastSeenData[dmTarget])}` : "Offline");
+        bioEl.innerText = c?.bio || "In your Clique.";
+        if (infoBtn) infoBtn.style.display = "flex";
+    } else {
+        avatarEl.innerText = "🌐";
+        titleEl.innerText = "General";
+        subEl.innerText = "Public channel";
+        bioEl.innerText = "Open space for everyone on Clique.";
+        if (infoBtn) infoBtn.style.display = "none";
+    }
+
+    // Live shared media gallery + message count
+    const chat = document.getElementById("chat");
+    const msgNodes = chat ? chat.querySelectorAll(".messageWrapper") : [];
+    const imgNodes = chat ? Array.from(chat.querySelectorAll(".chatImgClickable")) : [];
+    const msgCountEl = document.getElementById("inspMsgCount");
+    const mediaCountEl = document.getElementById("inspMediaCount");
+    if (msgCountEl) msgCountEl.innerText = String(msgNodes.length);
+    if (mediaCountEl) mediaCountEl.innerText = String(imgNodes.length);
+
+    const grid = document.getElementById("inspMediaGrid");
+    if (grid) {
+        const latest = imgNodes.slice(-6).reverse();
+        if (latest.length === 0) {
+            grid.innerHTML = `<div class="inspEmptyMedia">Photos shared here appear automatically.</div>`;
+        } else {
+            grid.innerHTML = "";
+            latest.forEach(img => {
+                const thumb = document.createElement("button");
+                thumb.type = "button";
+                thumb.className = "inspThumb";
+                thumb.innerHTML = `<img src="${escapeHtml(img.src)}" alt="">`;
+                thumb.onclick = () => openLightbox(img.src);
+                grid.appendChild(thumb);
+            });
+        }
+    }
 }
 
 // ── GROUPS SIDEBAR & MODALS ──
@@ -1474,6 +1741,7 @@ socket.on("loadMessages", (messages) => {
     });
     renderLoadOlderButton();
     chat.scrollTop = chat.scrollHeight;
+    updateContextInspector();
 });
 
 socket.on("message", (data) => {
@@ -1512,6 +1780,7 @@ socket.on("message", (data) => {
     if (inDM && data.name !== username && isDM && dmTarget === data.name) {
         socket.emit("markSeen", { peer: data.name });
     }
+    updateContextInspector();
 });
 
 function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta) {
@@ -2460,6 +2729,7 @@ function saveUserProfile() {
                 if (data.avatar !== undefined) userAvatar = data.avatar;
                 if (data.bio !== undefined) userBio = data.bio;
                 if (data.email !== undefined) userEmail = data.email;
+                updateMyRailAvatar();
                 showToast("Profile Updated!");
                 closeSettingsModal();
                 loadUsers();
