@@ -605,10 +605,12 @@ app.post("/groups/:id/members", async (req, res) => {
         const me = req.session.username;
         const group = await isGroupMember(req.params.id, me);
         if (!group) return res.status(404).json({ error: "Group not found" });
-        if (!(group.admins || []).includes(me)) return res.status(403).json({ error: "Only admins can add members" });
 
         const target = (req.body.username || "").trim();
         if (!target) return res.status(400).json({ error: "Username required" });
+        if ((group.members || []).includes(target)) {
+            return res.status(400).json({ error: `${target} is already in this group` });
+        }
         if (!(await areInClique(me, target))) {
             return res.status(403).json({ error: "You can only add people from your Clique" });
         }

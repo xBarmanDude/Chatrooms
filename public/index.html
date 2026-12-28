@@ -228,6 +228,9 @@
                     <i class="fas fa-sliders-h"></i><span>Manage</span>
                 </button>
             </div>
+            <button type="button" class="inspAddMemberBtn" id="inspAddMemberBtn" onclick="openChatInfo(true)" style="display:none">
+                <i class="fas fa-user-plus"></i><span>Add members</span>
+            </button>
         </div>
 
         <div class="inspectorStats">
@@ -954,6 +957,7 @@ socket.on("groupsUpdated", () => {
                 if (g && isGroup && groupTargetId === String(g._id)) {
                     document.getElementById("chatHeaderName").innerText = g.name;
                     document.getElementById("chatHeaderStatus").innerText = `${g.members.length} member${g.members.length === 1 ? "" : "s"}`;
+                    updateContextInspector();
                 }
             })
             .catch(() => {});
@@ -1223,6 +1227,7 @@ function updateContextInspector() {
     const subEl = document.getElementById("inspSub");
     const bioEl = document.getElementById("inspBio");
     const infoBtn = document.getElementById("inspInfoAction");
+    const addMemberBtn = document.getElementById("inspAddMemberBtn");
     if (!avatarEl || !titleEl) return;
 
     if (isGroup && groupTargetId) {
@@ -1234,6 +1239,7 @@ function updateContextInspector() {
         subEl.innerText = `${(g?.members || []).length} members · Private group`;
         bioEl.innerText = "Invite-only group space with instant video calls.";
         if (infoBtn) infoBtn.style.display = "flex";
+        if (addMemberBtn) addMemberBtn.style.display = "flex";
     } else if (isDM && dmTarget) {
         const c = contactsCache.find(x => x.username === dmTarget);
         const isOnline = onlineUsers.includes(dmTarget);
@@ -1243,12 +1249,14 @@ function updateContextInspector() {
         subEl.innerText = isOnline ? "Online now" : (lastSeenData[dmTarget] ? `Last seen ${formatLastSeen(lastSeenData[dmTarget])}` : "Offline");
         bioEl.innerText = c?.bio || "In your Clique.";
         if (infoBtn) infoBtn.style.display = "flex";
+        if (addMemberBtn) addMemberBtn.style.display = "none";
     } else {
         avatarEl.innerText = "🌐";
         titleEl.innerText = "General";
         subEl.innerText = "Public channel";
         bioEl.innerText = "Open space for everyone on Clique.";
         if (infoBtn) infoBtn.style.display = "none";
+        if (addMemberBtn) addMemberBtn.style.display = "none";
     }
 
     // Live shared media gallery + message count
@@ -1314,6 +1322,7 @@ function loadGroups() {
                 div.onclick = () => openGroup(g, div);
                 list.appendChild(div);
             });
+            updateContextInspector();
         })
         .catch(() => {});
 }
@@ -1364,7 +1373,20 @@ async function submitCreateGroup() {
     }
 }
 
-async function openChatInfo() {
+function focusInviteSearch() {
+    closeChatInfoModal();
+    closeMobileChat();
+    if (deckFilter === "groups") setDeckFilter("all");
+    const inp = document.getElementById("userSearchInput");
+    if (inp) {
+        setTimeout(() => {
+            inp.removeAttribute("readonly");
+            inp.focus();
+        }, 120);
+    }
+}
+
+async function openChatInfo(focusAdd = false) {
     const modal = document.getElementById("chatInfoModal");
     const title = document.getElementById("chatInfoTitle");
     const body = document.getElementById("chatInfoBody");
@@ -1393,7 +1415,10 @@ async function openChatInfo() {
         body.innerHTML = `<div class="infoBioText" style="text-align:center;">Loading...</div>`;
         modal.style.display = "flex";
         try {
-            const res = await fetch(`/groups/${groupTargetId}`);
+            const [res] = await Promise.all([
+                fetch(`/groups/${groupTargetId}`),
+                loadUsersAsync()
+            ]);
             const g = await res.json();
             if (!res.ok) { body.innerHTML = `<div class="infoBioText">Could not load group</div>`; return; }
             const isAdmin = (g.admins || []).includes(username);
@@ -1406,14 +1431,38 @@ async function openChatInfo() {
             const membersHTML = (g.memberDetails || []).map(m => {
                 const mIsAdmin = (g.admins || []).includes(m.username);
                 const canKick = isAdmin && m.username !== username;
+                const mInitials = escapeHtml((m.username || "??").slice(0, 2).toUpperCase());
+                const mAvatar = m.avatar
+                    ? `<img src="${escapeHtml(m.avatar)}" class="miniMemberAvatar" style="object-fit:cover;">`
+                    : `<span class="miniMemberAvatar">${mInitials}</span>`;
                 return `<div class="groupMemberItem">
                     <div class="groupMemberLeft">
+                        ${mAvatar}
                         <span class="groupMemberName">${escapeHtml(m.username)}</span>
                         ${mIsAdmin ? '<span class="adminTag">Admin</span>' : ''}
                     </div>
                     ${canKick ? `<button type="button" class="reqDeclineBtn" onclick="removeGroupMember('${escapeHtml(g._id)}','${escapeHtml(m.username)}')" title="Remove">&times;</button>` : ''}
                 </div>`;
             }).join("");
+
+            const addSectionHTML = addable.length > 0
+                ? `<div class="membersList">${addable.map(a => {
+                    const aInitials = escapeHtml((a.username || "??").slice(0, 2).toUpperCase());
+                    const aAvatar = a.avatar
+                        ? `<img src="${escapeHtml(a.avatar)}" class="miniMemberAvatar" style="object-fit:cover;">`
+                        : `<span class="miniMemberAvatar">${aInitials}</span>`;
+                    return `<div class="groupMemberItem">
+                        <div class="groupMemberLeft">
+                            ${aAvatar}
+                            <span class="groupMemberName">${escapeHtml(a.username)}</span>
+                        </div>
+                        <button type="button" class="cliquePill invitePill" onclick="addGroupMember('${escapeHtml(g._id)}', '${escapeHtml(a.username)}', this)">Add</button>
+                    </div>`;
+                }).join("")}</div>`
+                : `<div class="addMemberEmpty">
+                    <span>Everyone in your Clique is already in this group.</span>
+                    <button type="button" class="secondaryGlassBtn" onclick="focusInviteSearch()">Find someone new</button>
+                </div>`;
 
             body.innerHTML = `
                 <div class="avatar-preview-container">
@@ -1423,16 +1472,13 @@ async function openChatInfo() {
                     <div class="infoBioText">${(g.members || []).length} members</div>
                 </div>
                 <div class="settingsField"><label>Members</label><div class="membersList">${membersHTML}</div></div>
-                ${isAdmin && addable.length > 0 ? `
-                    <div class="settingsField">
-                        <label>Add from Clique</label>
-                        <div class="addMemberRow">
-                            <select id="addGroupMemberSelect">${addable.map(a => `<option value="${escapeHtml(a.username)}">${escapeHtml(a.username)}</option>`).join("")}</select>
-                            <button type="button" class="cliquePill invitePill" onclick="addGroupMember('${escapeHtml(g._id)}')">Add</button>
-                        </div>
-                    </div>` : ''}
+                <div class="settingsField" id="addMembersSection"><label>Add Members</label>${addSectionHTML}</div>
                 <button type="button" class="dangerGlassBtn" onclick="leaveGroup('${escapeHtml(g._id)}')">Leave Group</button>
             `;
+            if (focusAdd) {
+                const sec = document.getElementById("addMembersSection");
+                if (sec) sec.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
         } catch (err) {
             body.innerHTML = `<div class="infoBioText">Error loading group</div>`;
         }
@@ -1443,17 +1489,29 @@ function closeChatInfoModal() {
     document.getElementById("chatInfoModal").style.display = "none";
 }
 
-async function addGroupMember(gid) {
-    const sel = document.getElementById("addGroupMemberSelect");
-    if (!sel || !sel.value) return;
-    const res = await fetch(`/groups/${gid}/members`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: sel.value })
-    });
-    const data = await res.json();
-    if (data.success) { showToast(`Added ${sel.value}`); openChatInfo(); loadGroups(); }
-    else showToast(data.error || "Could not add member");
+async function addGroupMember(gid, targetUsername, btn) {
+    const target = targetUsername || document.getElementById("addGroupMemberSelect")?.value;
+    if (!target) return;
+    if (btn) { btn.disabled = true; btn.innerText = "Adding..."; }
+    try {
+        const res = await fetch(`/groups/${gid}/members`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: target })
+        });
+        const data = await res.json();
+        if (data.success) {
+            showToast(`Added ${target}`);
+            await openChatInfo();
+            loadGroups();
+        } else {
+            if (btn) { btn.disabled = false; btn.innerText = "Add"; }
+            showToast(data.error || "Could not add member");
+        }
+    } catch (err) {
+        if (btn) { btn.disabled = false; btn.innerText = "Add"; }
+        showToast("Could not connect to server");
+    }
 }
 
 async function removeGroupMember(gid, target) {
