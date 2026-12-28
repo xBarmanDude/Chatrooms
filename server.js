@@ -51,7 +51,12 @@ function emitToUser(username, event, payload) {
 function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+const { AccessToken } = require("livekit-server-sdk");
 const webpush = require('web-push');
+
+const LIVEKIT_URL = process.env.LIVEKIT_URL || "wss://chatrooms-hqgn1eok.livekit.cloud";
+const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "APIi5o7UJ55Rn6Y";
+const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "XZCFplSsfLoPFf5seePPtTkOhfYO546mBVTf1u6QOMrO";
 webpush.setVapidDetails(
     'mailto:chatrooms@app.com',
     'BJcFZ9-DOXiATq4if51Pgw9eirLRgbE_fbkxOo4kb5LFY1kzi5vprKKIUU8mOpztltKGnvlD4LOEJnuD-HgXak8',
@@ -465,78 +470,48 @@ app.post("/upload", upload.single("image"), async (req, res) => {
     }
 });
 
-app.get("/api/ice-servers", async (req, res) => {
+app.get("/api/livekit-token", async (req, res) => {
     if (!req.session.username) return res.status(401).json({ error: "Unauthorized" });
-
-    const defaultStun = [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:19302" },
-        { urls: "stun:stun.cloudflare.com:3478" }
-    ];
-
     try {
-        // Option 1: Metered.ca free TURN API (set METERED_DOMAIN & METERED_API_KEY in Render)
-        if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
-            const url = `https://${process.env.METERED_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
-            const resp = await fetch(url);
-            if (resp.ok) {
-                const turnServers = await resp.json();
-                if (Array.isArray(turnServers) && turnServers.length > 0) {
-                    return res.json({ iceServers: [...defaultStun, ...turnServers], hasTurn: true });
-                }
+        const me = req.session.username;
+        const type = (req.query.type || "dm").trim();
+        const target = (req.query.target || "").trim();
+        const requestedRoom = (req.query.room || "").trim();
+
+        let roomName = "";
+        if (type === "general" || requestedRoom === "general") {
+            roomName = "general";
+        } else if (type === "dm" && target) {
+            if (!(await areInClique(me, target))) {
+                return res.status(403).json({ error: "Accept each other's Clique invite first" });
             }
+            const clean = (s) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
+            roomName = "dm_" + [clean(me), clean(target)].sort().join("__");
+        } else if (requestedRoom) {
+            // Supports future group rooms (e.g. group_<id>)
+            roomName = requestedRoom.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+        } else {
+            return res.status(400).json({ error: "Room or target is required" });
         }
 
-        // Option 2: Generic static TURN credentials (set TURN_URL, TURN_USERNAME, TURN_CREDENTIAL in Render)
-        if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-            const urls = process.env.TURN_URL.split(",").map(s => s.trim()).filter(Boolean);
-            return res.json({
-                iceServers: [
-                    ...defaultStun,
-                    {
-                        urls,
-                        username: process.env.TURN_USERNAME,
-                        credential: process.env.TURN_CREDENTIAL
-                    }
-                ],
-                hasTurn: true
-            });
-        }
+        const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+            identity: me,
+            name: me,
+            ttl: "2h"
+        });
+        at.addGrant({
+            roomJoin: true,
+            room: roomName,
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true
+        });
+        const token = await at.toJwt();
+        return res.json({ token, url: LIVEKIT_URL, room: roomName });
     } catch (err) {
-        console.error("Failed to fetch TURN credentials:", err.message);
+        console.error("LiveKit token error:", err);
+        return res.status(500).json({ error: "Failed to generate call token" });
     }
-
-    // Fallback: Metered.ca TURN credentials (override via Render env vars above anytime)
-    const meteredTurnUser = process.env.TURN_USERNAME || "6716e69faeccc4bc3d1dc8f9";
-    const meteredTurnPass = process.env.TURN_CREDENTIAL || "eqz8mh95WA93+ASc";
-    return res.json({
-        iceServers: [
-            ...defaultStun,
-            { urls: "stun:stun.relay.metered.ca:80" },
-            {
-                urls: "turn:global.relay.metered.ca:80",
-                username: meteredTurnUser,
-                credential: meteredTurnPass
-            },
-            {
-                urls: "turn:global.relay.metered.ca:80?transport=tcp",
-                username: meteredTurnUser,
-                credential: meteredTurnPass
-            },
-            {
-                urls: "turn:global.relay.metered.ca:443",
-                username: meteredTurnUser,
-                credential: meteredTurnPass
-            },
-            {
-                urls: "turns:global.relay.metered.ca:443?transport=tcp",
-                username: meteredTurnUser,
-                credential: meteredTurnPass
-            }
-        ],
-        hasTurn: true
-    });
 });
 
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
@@ -697,27 +672,6 @@ io.on("connection", (socket) => {
         const ender = getSocketUsername() || from;
         if (!(await areInClique(ender, to))) return;
         emitToUser(to, "call-ended", { from: ender, room });
-    });
-
-    socket.on("webrtc-offer", async ({ to, offer, room }) => {
-        if (!to || !offer) return;
-        const from = getSocketUsername();
-        if (!from || !(await areInClique(from, to))) return;
-        emitToUser(to, "webrtc-offer", { from, offer, room });
-    });
-
-    socket.on("webrtc-answer", async ({ to, answer, room }) => {
-        if (!to || !answer) return;
-        const from = getSocketUsername();
-        if (!from || !(await areInClique(from, to))) return;
-        emitToUser(to, "webrtc-answer", { from, answer, room });
-    });
-
-    socket.on("webrtc-ice-candidate", async ({ to, candidate, room }) => {
-        if (!to || !candidate) return;
-        const from = getSocketUsername();
-        if (!from || !(await areInClique(from, to))) return;
-        emitToUser(to, "webrtc-ice-candidate", { from, candidate, room });
     });
 
     socket.on("userOnline", async (username) => {

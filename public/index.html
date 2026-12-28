@@ -196,6 +196,7 @@
 <div id="toast"></div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.min.js"></script>
 
 <script>
 const socket = io();
@@ -208,17 +209,15 @@ let lastDateLabel = "";
 let unreadCounts = {};
 let onlineUsers = [];
 let lastSeenData = {};
-let peerConnection = null;
-let localStream = null;
-let remoteStream = null;
-let screenStream = null;
+let livekitRoom = null;
 let pendingCallRoom = null;
 let pendingCallFrom = null;
 let activeCallPeer = null;
 let activeCallRoom = null;
-let iceCandidateQueue = [];
+let activeCallIsGroup = false;
 let isMuted = false;
 let isVideoMuted = false;
+let isScreenSharing = false;
 let replyingTo = null;
 let toastTimer = null;
 let isRemoteTyping = false;
@@ -891,313 +890,258 @@ document.getElementById("imageInput").addEventListener("change", async function 
     this.value = "";
 });
 
-// ── NATIVE WEBRTC VIDEO CALLS (FREE STUN + OPTIONAL TURN RELAY) ──
-const FALLBACK_ICE_SERVERS = [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun2.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" }
-];
-let cachedIceConfig = null;
-let hasTurnConfigured = false;
-let didIceRestart = false;
-let callStatsInterval = null;
-let activeCallLabel = "";
-
-const CAMERA_MAX_BITRATE = 450_000; // ~450 kbps (~3.3 MB/min per direction)
-const SCREEN_MAX_BITRATE = 1_200_000; // ~1.2 Mbps for sharp text during screen share
-const AUDIO_MAX_BITRATE = 48_000; // ~48 kbps crisp Opus voice
-
-async function applySenderBitrate(pc, kind, maxBitrate, maxFramerate) {
-    if (!pc) return;
-    const sender = pc.getSenders().find(s => s.track && s.track.kind === kind);
-    if (!sender || !sender.getParameters || !sender.setParameters) return;
-    try {
-        const params = sender.getParameters();
-        if (!params.encodings || params.encodings.length === 0) {
-            params.encodings = [{}];
-        }
-        params.encodings[0].maxBitrate = maxBitrate;
-        if (maxFramerate && kind === "video") {
-            params.encodings[0].maxFramerate = maxFramerate;
-        }
-        if (kind === "video") {
-            params.degradationPreference = "maintain-framerate";
-        }
-        await sender.setParameters(params);
-    } catch (err) {
-        console.warn(`Bitrate cap skipped (${kind}):`, err);
-    }
+// ── LIVEKIT SFU VIDEO CALLS (1-ON-1 DMs + GROUP ROOMS) ──
+function getTileId(identity, isScreen) {
+    const safe = String(identity).replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `lk-${safe}-${isScreen ? "screen" : "cam"}`;
 }
 
-async function updateCallRouteBadge(pc) {
-    const badge = document.getElementById("callRouteBadge");
-    if (!pc || !badge || !pc.getStats) return;
-    try {
-        const stats = await pc.getStats();
-        let activePair = null;
-        stats.forEach(report => {
-            if (report.type === "candidate-pair" && report.state === "succeeded" && report.nominated) {
-                activePair = report;
-            }
-        });
-        if (!activePair) {
-            stats.forEach(report => {
-                if (report.type === "transport" && report.selectedCandidatePairId) {
-                    activePair = stats.get(report.selectedCandidatePairId);
-                }
-            });
-        }
-        if (!activePair) return;
-
-        const localCand = stats.get(activePair.localCandidateId);
-        const remoteCand = stats.get(activePair.remoteCandidateId);
-        const isRelayed = localCand?.candidateType === "relay" || remoteCand?.candidateType === "relay";
-        const isIPv6 = localCand?.address && localCand.address.includes(":");
-
-        if (isRelayed) {
-            badge.innerText = "TURN Relay";
-            badge.className = "call-route-badge relay";
-        } else {
-            badge.innerText = isIPv6 ? "Direct P2P (IPv6)" : "Direct P2P";
-            badge.className = "call-route-badge p2p";
-        }
-        badge.style.display = "inline-flex";
-    } catch (err) {}
-}
-
-function startCallStatsPolling(pc) {
-    stopCallStatsPolling();
-    updateCallRouteBadge(pc);
-    callStatsInterval = setInterval(() => updateCallRouteBadge(pc), 3000);
-}
-
-function stopCallStatsPolling() {
-    if (callStatsInterval) {
-        clearInterval(callStatsInterval);
-        callStatsInterval = null;
-    }
-    const badge = document.getElementById("callRouteBadge");
-    if (badge) {
-        badge.style.display = "none";
-        badge.innerText = "";
-    }
-}
-
-async function getRtcConfig() {
-    try {
-        const res = await fetch("/api/ice-servers");
-        if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-                hasTurnConfigured = Boolean(data.hasTurn);
-                cachedIceConfig = {
-                    iceServers: data.iceServers,
-                    iceTransportPolicy: "all",
-                    bundlePolicy: "max-bundle",
-                    rtcpMuxPolicy: "require",
-                    iceCandidatePoolSize: 10
-                };
-                return cachedIceConfig;
-            }
-        }
-    } catch (err) {
-        console.warn("ICE config fetch failed, using default STUN:", err);
-    }
-    hasTurnConfigured = false;
-    return {
-        iceServers: FALLBACK_ICE_SERVERS,
-        iceTransportPolicy: "all",
-        bundlePolicy: "max-bundle",
-        rtcpMuxPolicy: "require",
-        iceCandidatePoolSize: 10
-    };
-}
-
-function ensureVideoTile(id, label, stream, isLocal) {
+function updateVideoGridCount() {
     const container = document.getElementById("video-streams");
-    let tile = document.getElementById(id);
+    if (!container) return;
+    const count = container.querySelectorAll(".video-tile").length;
+    container.setAttribute("data-count", String(Math.min(count, 6)));
+}
+
+function updateCallHeader() {
+    const titleEl = document.getElementById("videoCallTitle");
+    const badgeEl = document.getElementById("callRouteBadge");
+    if (!livekitRoom) return;
+    const total = livekitRoom.remoteParticipants.size + 1;
+    if (activeCallIsGroup) {
+        titleEl.innerText = `General Call · ${total} online`;
+    } else if (total > 1) {
+        titleEl.innerText = `In Call with ${activeCallPeer}`;
+    } else {
+        titleEl.innerText = `Calling ${activeCallPeer}...`;
+    }
+    badgeEl.innerText = `LiveKit · ${total}`;
+    badgeEl.className = "call-route-badge p2p";
+    badgeEl.style.display = "inline-flex";
+}
+
+function attachVideoTile(track, participant, isLocal, isScreen) {
+    const container = document.getElementById("video-streams");
+    const tileId = getTileId(participant.identity, isScreen);
+    let tile = document.getElementById(tileId);
     if (!tile) {
         tile = document.createElement("div");
-        tile.id = id;
-        tile.className = "video-tile";
+        tile.id = tileId;
+        tile.className = isScreen ? "video-tile screen-tile" : "video-tile";
         tile.addEventListener("click", toggleVideoZoom);
-        const video = document.createElement("video");
-        video.autoplay = true;
-        video.playsInline = true;
-        video.muted = Boolean(isLocal);
-        if (isLocal) video.className = "local-cam";
         const tag = document.createElement("div");
         tag.className = "video-tile-label";
-        tag.innerText = label;
-        tile.appendChild(video);
+        tag.innerText = isLocal
+            ? (isScreen ? "Your Screen" : "You")
+            : (isScreen ? `${participant.identity}'s Screen` : participant.identity);
         tile.appendChild(tag);
         container.appendChild(tile);
     }
-    const videoEl = tile.querySelector("video");
-    if (videoEl && stream && videoEl.srcObject !== stream) {
-        videoEl.srcObject = stream;
-        videoEl.play().catch((err) => {
-            if (!isLocal) {
-                console.warn("Remote autoplay blocked:", err);
-                showToast("Tap the video to enable sound");
-                tile.addEventListener("click", () => videoEl.play().catch(() => {}), { once: true });
-            }
-        });
-    }
-    return tile;
+
+    const oldVideo = tile.querySelector("video");
+    if (oldVideo) oldVideo.remove();
+
+    const el = track.attach();
+    el.autoplay = true;
+    el.playsInline = true;
+    el.muted = Boolean(isLocal);
+    if (isLocal && !isScreen) el.classList.add("local-cam");
+    if (isScreen) el.classList.add("screen-video");
+    tile.insertBefore(el, tile.firstChild);
+    updateVideoGridCount();
 }
 
-async function getLocalMedia() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("Camera/mic not supported in this browser (requires HTTPS)");
+function removeVideoTile(identity, isScreen) {
+    const tile = document.getElementById(getTileId(identity, isScreen));
+    if (tile) tile.remove();
+    updateVideoGridCount();
+}
+
+function removeAllParticipantTiles(identity) {
+    removeVideoTile(identity, false);
+    removeVideoTile(identity, true);
+}
+
+async function fetchLiveKitToken(params) {
+    const qs = new URLSearchParams(params).toString();
+    const res = await fetch(`/api/livekit-token?${qs}`);
+    const data = await res.json();
+    if (!res.ok || !data.token || !data.url) {
+        throw new Error(data.error || "Could not get call token");
     }
-    const audioConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-    };
-    try {
-        return await navigator.mediaDevices.getUserMedia({
-            video: {
-                facingMode: "user",
-                width: { ideal: 640, max: 960 },
-                height: { ideal: 480, max: 720 },
-                frameRate: { ideal: 24, max: 30 }
+    return data;
+}
+
+async function joinLiveKitCall({ type, target, roomName, isGroup }) {
+    if (typeof LivekitClient === "undefined") {
+        throw new Error("LiveKit SDK failed to load");
+    }
+
+    const { Room, RoomEvent, Track, VideoPresets, AudioPresets } = LivekitClient;
+    const { token, url, room: resolvedRoom } = await fetchLiveKitToken({
+        type,
+        target: target || "",
+        room: roomName || ""
+    });
+
+    activeCallRoom = resolvedRoom;
+    activeCallIsGroup = Boolean(isGroup);
+
+    const room = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+        videoCaptureDefaults: {
+            resolution: VideoPresets.h540.resolution,
+            facingMode: "user"
+        },
+        audioCaptureDefaults: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+        },
+        publishDefaults: {
+            simulcast: true,
+            videoEncoding: {
+                maxBitrate: 500_000,
+                maxFramerate: 24
             },
-            audio: audioConstraints
-        });
-    } catch (err) {
-        // Fallback to audio-only if camera is unavailable
+            screenShareEncoding: {
+                maxBitrate: 1_500_000,
+                maxFramerate: 15
+            },
+            audioPreset: AudioPresets.speech
+        }
+    });
+
+    livekitRoom = room;
+
+    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        if (track.kind === Track.Kind.Video) {
+            const isScreen = publication.source === Track.Source.ScreenShare;
+            attachVideoTile(track, participant, false, isScreen);
+        } else if (track.kind === Track.Kind.Audio) {
+            const audioEl = track.attach();
+            audioEl.autoplay = true;
+            audioEl.style.display = "none";
+            audioEl.dataset.lkParticipant = participant.identity;
+            document.body.appendChild(audioEl);
+        }
+        updateCallHeader();
+    });
+
+    room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+        track.detach().forEach(el => el.remove());
+        if (track.kind === Track.Kind.Video) {
+            const isScreen = publication.source === Track.Source.ScreenShare;
+            removeVideoTile(participant.identity, isScreen);
+        }
+    });
+
+    room.on(RoomEvent.LocalTrackPublished, (publication) => {
+        if (publication.track && publication.track.kind === Track.Kind.Video) {
+            const isScreen = publication.source === Track.Source.ScreenShare;
+            attachVideoTile(publication.track, room.localParticipant, true, isScreen);
+            if (isScreen) {
+                isScreenSharing = true;
+                document.querySelector("#screenShareBtn i").className = "fas fa-stop";
+                document.getElementById("screenShareBtn").classList.add("btn-disabled-active");
+            }
+        }
+    });
+
+    room.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+        if (publication.kind === Track.Kind.Video) {
+            const isScreen = publication.source === Track.Source.ScreenShare;
+            removeVideoTile(room.localParticipant.identity, isScreen);
+            if (isScreen) {
+                isScreenSharing = false;
+                document.querySelector("#screenShareBtn i").className = "fas fa-desktop";
+                document.getElementById("screenShareBtn").classList.remove("btn-disabled-active");
+            }
+        }
+    });
+
+    room.on(RoomEvent.ParticipantConnected, () => updateCallHeader());
+    room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+        removeAllParticipantTiles(participant.identity);
+        document.querySelectorAll(`audio[data-lk-participant="${CSS.escape(participant.identity)}"]`).forEach(el => el.remove());
+        updateCallHeader();
+        if (!activeCallIsGroup && room.remoteParticipants.size === 0) {
+            endVideoCall(false, `${participant.identity} left the call`);
+        }
+    });
+
+    room.on(RoomEvent.Reconnecting, () => {
+        document.getElementById("videoCallTitle").innerText = "Reconnecting...";
+    });
+    room.on(RoomEvent.Reconnected, () => updateCallHeader());
+    room.on(RoomEvent.Disconnected, () => {
+        if (livekitRoom === room) {
+            endVideoCall(false, null);
+        }
+    });
+
+    document.getElementById("videoModal").style.display = "flex";
+    document.getElementById("videoCallTitle").innerText = isGroup ? "Joining General Call..." : `Calling ${target}...`;
+
+    await room.connect(url, token);
+
+    // Enable mic & camera (fallback to audio-only if camera fails/denied)
+    try {
+        await room.localParticipant.enableCameraAndMicrophone();
+    } catch (mediaErr) {
+        console.warn("Camera+mic failed, trying audio only:", mediaErr);
         try {
-            const audioOnly = await navigator.mediaDevices.getUserMedia({ video: false, audio: audioConstraints });
-            showToast("Camera unavailable — joined with audio only");
+            await room.localParticipant.setMicrophoneEnabled(true);
             isVideoMuted = true;
             document.querySelector("#videoBtn i").className = "fas fa-video-slash";
             document.getElementById("videoBtn").classList.add("btn-disabled-active");
-            return audioOnly;
+            showToast("Camera unavailable — joined with audio only");
         } catch (audioErr) {
-            throw err;
+            throw audioErr;
         }
     }
-}
 
-function createPeerConnection(peerUsername, room, rtcConfig) {
-    if (peerConnection) {
-        try { peerConnection.close(); } catch (e) {}
-    }
-    didIceRestart = false;
-    const pc = new RTCPeerConnection(rtcConfig || cachedIceConfig || { iceServers: FALLBACK_ICE_SERVERS, iceCandidatePoolSize: 10 });
-
-    if (localStream) {
-        localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    // Attach already-published local camera tile if LocalTrackPublished didn't catch it
+    const localCamPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    if (localCamPub?.track) {
+        attachVideoTile(localCamPub.track, room.localParticipant, true, false);
     }
 
-    pc.onicecandidate = (event) => {
-        if (event.candidate) {
-            const plainCandidate = event.candidate.toJSON ? event.candidate.toJSON() : {
-                candidate: event.candidate.candidate,
-                sdpMid: event.candidate.sdpMid,
-                sdpMLineIndex: event.candidate.sdpMLineIndex,
-                usernameFragment: event.candidate.usernameFragment
-            };
-            socket.emit("webrtc-ice-candidate", {
-                to: peerUsername,
-                candidate: plainCandidate,
-                room
-            });
-        }
-    };
-
-    pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-            remoteStream = event.streams[0];
-        } else {
-            if (!remoteStream) remoteStream = new MediaStream();
-            remoteStream.addTrack(event.track);
-        }
-        ensureVideoTile("tile-remote", peerUsername, remoteStream, false);
-        document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
-    };
-
-    pc.oniceconnectionstatechange = () => {
-        if (!peerConnection) return;
-        const iceState = pc.iceConnectionState;
-        console.log("WebRTC ICE state:", iceState);
-        if (iceState === "checking") {
-            document.getElementById("videoCallTitle").innerText = `Connecting to ${peerUsername}...`;
-        } else if (iceState === "connected" || iceState === "completed") {
-            didIceRestart = false;
-            document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
-            applySenderBitrate(pc, "video", screenStream ? SCREEN_MAX_BITRATE : CAMERA_MAX_BITRATE, 24);
-            applySenderBitrate(pc, "audio", AUDIO_MAX_BITRATE);
-            startCallStatsPolling(pc);
-        } else if (iceState === "disconnected") {
-            document.getElementById("videoCallTitle").innerText = `Reconnecting to ${peerUsername}...`;
-            if (!didIceRestart && typeof pc.restartIce === "function") {
-                didIceRestart = true;
-                pc.restartIce();
-            }
-        } else if (iceState === "failed") {
-            const msg = hasTurnConfigured
-                ? "Call connection failed — network blocked media"
-                : "Network blocked direct P2P — TURN relay needed on Render";
-            endVideoCall(true, msg);
-        }
-    };
-
-    pc.onconnectionstatechange = () => {
-        if (!peerConnection) return;
-        const state = pc.connectionState;
-        console.log("WebRTC connection state:", state);
-        if (state === "connected") {
-            document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
-            applySenderBitrate(pc, "video", screenStream ? SCREEN_MAX_BITRATE : CAMERA_MAX_BITRATE, 24);
-            applySenderBitrate(pc, "audio", AUDIO_MAX_BITRATE);
-            startCallStatsPolling(pc);
-        }
-    };
-
-    peerConnection = pc;
-    return pc;
-}
-
-async function flushIceCandidates() {
-    if (!peerConnection || !peerConnection.remoteDescription) return;
-    while (iceCandidateQueue.length > 0) {
-        const candidate = iceCandidateQueue.shift();
-        try {
-            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-        } catch (err) {
-            console.error("ICE candidate error:", err);
-        }
-    }
+    updateCallHeader();
+    return resolvedRoom;
 }
 
 async function startVideoCall() {
-    if (!isDM || !dmTarget) { showToast("Open a Clique chat first"); return; }
-    if (activeCallPeer) { showToast("You are already in a call"); return; }
+    if (livekitRoom) { showToast("You are already in a call"); return; }
 
-    const roomName = ["chatapp", username, dmTarget].sort().join("-");
+    // Group call in General (ready for future group rooms too!)
+    if (!isDM || !dmTarget) {
+        try {
+            activeCallPeer = null;
+            await joinLiveKitCall({ type: "general", roomName: currentRoom || "general", isGroup: true });
+            showToast("Joined General call");
+        } catch (err) {
+            console.error("General call error:", err);
+            endVideoCall(false, err.message || "Could not join group call");
+        }
+        return;
+    }
+
+    // 1-on-1 DM call
     activeCallPeer = dmTarget;
-    activeCallRoom = roomName;
-
     try {
-        document.getElementById("videoModal").style.display = "flex";
-        document.getElementById("videoCallTitle").innerText = `Calling ${dmTarget}...`;
-        const [stream] = await Promise.all([getLocalMedia(), getRtcConfig()]);
-        localStream = stream;
-        ensureVideoTile("tile-local", "You", localStream, true);
+        const roomName = await joinLiveKitCall({ type: "dm", target: dmTarget, isGroup: false });
         socket.emit("call-invite", { to: dmTarget, from: username, room: roomName });
         showToast("Calling " + dmTarget + "...");
     } catch (err) {
-        console.error("Camera/mic error:", err);
-        endVideoCall(false, "Allow camera & mic permission to call");
+        console.error("DM call error:", err);
+        endVideoCall(false, err.message || "Allow camera & mic permission to call");
     }
 }
 
 socket.on("call-invite", ({ from, room }) => {
-    if (activeCallPeer) {
+    if (livekitRoom) {
         socket.emit("call-reject", { to: from, from: username, room });
         return;
     }
@@ -1207,7 +1151,7 @@ socket.on("call-invite", ({ from, room }) => {
     document.getElementById("callPopup").style.display = "flex";
 });
 
-socket.on("call-unavailable", ({ to, reason }) => {
+socket.on("call-unavailable", ({ to }) => {
     endVideoCall(false, `${to} is offline`);
 });
 
@@ -1216,70 +1160,13 @@ socket.on("call-rejected", ({ from }) => {
 });
 
 socket.on("call-ended", ({ from }) => {
-    endVideoCall(false, `${from} ended the call`);
-});
-
-socket.on("call-accepted", async ({ from, room }) => {
-    if (!activeCallPeer || activeCallPeer !== from) return;
-    try {
-        document.getElementById("videoCallTitle").innerText = `Connecting to ${from}...`;
-        const rtcConfig = cachedIceConfig || await getRtcConfig();
-        const pc = createPeerConnection(from, room, rtcConfig);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        socket.emit("webrtc-offer", {
-            to: from,
-            offer: { type: offer.type, sdp: offer.sdp },
-            room
-        });
-    } catch (err) {
-        console.error("Offer error:", err);
-        endVideoCall(true, "Failed to start call");
+    if (!activeCallIsGroup) {
+        endVideoCall(false, `${from} ended the call`);
     }
 });
 
-socket.on("webrtc-offer", async ({ from, offer, room }) => {
-    try {
-        activeCallPeer = from;
-        activeCallRoom = room;
-        const rtcConfig = cachedIceConfig || await getRtcConfig();
-        const pc = createPeerConnection(from, room, rtcConfig);
-        await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        await flushIceCandidates();
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit("webrtc-answer", {
-            to: from,
-            answer: { type: answer.type, sdp: answer.sdp },
-            room
-        });
-    } catch (err) {
-        console.error("Answer error:", err);
-        endVideoCall(true, "Failed to connect call");
-    }
-});
-
-socket.on("webrtc-answer", async ({ answer }) => {
-    if (!peerConnection) return;
-    try {
-        await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
-        await flushIceCandidates();
-    } catch (err) {
-        console.error("Set remote answer error:", err);
-    }
-});
-
-socket.on("webrtc-ice-candidate", async ({ candidate }) => {
-    if (!candidate) return;
-    if (peerConnection && peerConnection.remoteDescription) {
-        try {
-            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-        } catch (err) {
-            console.error("Add ICE candidate error:", err);
-        }
-    } else {
-        iceCandidateQueue.push(candidate);
-    }
+socket.on("call-accepted", () => {
+    updateCallHeader();
 });
 
 function rejectVideoCall() {
@@ -1300,56 +1187,47 @@ async function acceptVideoCall() {
     if (!caller || !room) return;
 
     activeCallPeer = caller;
-    activeCallRoom = room;
-
     try {
-        document.getElementById("videoModal").style.display = "flex";
-        document.getElementById("videoCallTitle").innerText = `Connecting to ${caller}...`;
-        const [stream] = await Promise.all([getLocalMedia(), getRtcConfig()]);
-        localStream = stream;
-        ensureVideoTile("tile-local", "You", localStream, true);
+        await joinLiveKitCall({ type: "dm", target: caller, roomName: room, isGroup: false });
         socket.emit("call-accept", { to: caller, from: username, room });
     } catch (err) {
-        console.error("Accept camera/mic error:", err);
+        console.error("Accept call error:", err);
         socket.emit("call-reject", { to: caller, from: username, room });
-        endVideoCall(false, "Allow camera & mic permission to answer");
+        endVideoCall(false, err.message || "Allow camera & mic permission to answer");
     }
 }
 
 function endVideoCall(notifyPeer = true, toastMessage = "Call ended") {
-    stopCallStatsPolling();
     const peerToNotify = activeCallPeer;
     const roomToNotify = activeCallRoom;
+    const wasGroup = activeCallIsGroup;
+    const room = livekitRoom;
+    livekitRoom = null;
 
-    if (notifyPeer && peerToNotify) {
+    if (notifyPeer && !wasGroup && peerToNotify) {
         socket.emit("call-end", { to: peerToNotify, from: username, room: roomToNotify });
     }
 
-    if (screenStream) {
-        screenStream.getTracks().forEach(t => t.stop());
-        screenStream = null;
-    }
-    if (localStream) {
-        localStream.getTracks().forEach(t => t.stop());
-        localStream = null;
-    }
-    if (peerConnection) {
-        try { peerConnection.close(); } catch (e) {}
-        peerConnection = null;
+    if (room) {
+        try { room.disconnect(); } catch (e) {}
     }
 
-    remoteStream = null;
-    activeCallPeer = null;
-    activeCallRoom = null;
-    pendingCallRoom = null;
-    pendingCallFrom = null;
-    iceCandidateQueue = [];
-    isMuted = false;
-    isVideoMuted = false;
-
+    document.querySelectorAll("audio[data-lk-participant]").forEach(el => el.remove());
     document.getElementById("video-streams").innerHTML = "";
+    document.getElementById("video-streams").removeAttribute("data-count");
     document.getElementById("videoModal").style.display = "none";
     document.getElementById("callPopup").style.display = "none";
+    const badge = document.getElementById("callRouteBadge");
+    if (badge) { badge.style.display = "none"; badge.innerText = ""; }
+
+    activeCallPeer = null;
+    activeCallRoom = null;
+    activeCallIsGroup = false;
+    pendingCallRoom = null;
+    pendingCallFrom = null;
+    isMuted = false;
+    isVideoMuted = false;
+    isScreenSharing = false;
 
     document.querySelector("#muteBtn i").className = "fas fa-microphone";
     document.getElementById("muteBtn").classList.remove("btn-disabled-active");
@@ -1362,13 +1240,18 @@ function endVideoCall(notifyPeer = true, toastMessage = "Call ended") {
     if (toastMessage) showToast(toastMessage);
 }
 
-// --- Native Control Features ---
+// --- Call Controls ---
 
-function toggleAudio() {
-    if (!localStream) return;
+async function toggleAudio() {
+    if (!livekitRoom) return;
     isMuted = !isMuted;
-    localStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
-
+    try {
+        await livekitRoom.localParticipant.setMicrophoneEnabled(!isMuted);
+    } catch (err) {
+        isMuted = !isMuted;
+        showToast("Could not toggle microphone");
+        return;
+    }
     const muteBtn = document.getElementById("muteBtn");
     const muteIcon = muteBtn.querySelector("i");
     if (isMuted) {
@@ -1380,16 +1263,16 @@ function toggleAudio() {
     }
 }
 
-function toggleVideo() {
-    if (!localStream) return;
-    const videoTracks = localStream.getVideoTracks();
-    if (videoTracks.length === 0) {
-        showToast("No camera available");
+async function toggleVideo() {
+    if (!livekitRoom) return;
+    isVideoMuted = !isVideoMuted;
+    try {
+        await livekitRoom.localParticipant.setCameraEnabled(!isVideoMuted);
+    } catch (err) {
+        isVideoMuted = !isVideoMuted;
+        showToast("Could not toggle camera");
         return;
     }
-    isVideoMuted = !isVideoMuted;
-    videoTracks.forEach(t => { t.enabled = !isVideoMuted; });
-
     const videoBtn = document.getElementById("videoBtn");
     const videoIcon = videoBtn.querySelector("i");
     if (isVideoMuted) {
@@ -1402,69 +1285,23 @@ function toggleVideo() {
 }
 
 async function toggleScreenShare() {
-    const shareBtn = document.getElementById("screenShareBtn");
-    const shareIcon = shareBtn.querySelector("i");
-
-    if (screenStream) {
-        await stopScreenShare();
-        return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        showToast("Screen sharing is not supported on this device");
-        return;
-    }
-
+    if (!livekitRoom) return;
     try {
-        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-        const screenTrack = screenStream.getVideoTracks()[0];
-
-        if (peerConnection) {
-            const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
-            if (sender) {
-                await sender.replaceTrack(screenTrack);
-                applySenderBitrate(peerConnection, "video", SCREEN_MAX_BITRATE, 24);
-            }
+        const next = !isScreenSharing;
+        await livekitRoom.localParticipant.setScreenShareEnabled(next, { audio: false });
+        isScreenSharing = next;
+        const shareBtn = document.getElementById("screenShareBtn");
+        const shareIcon = shareBtn.querySelector("i");
+        if (isScreenSharing) {
+            shareIcon.className = "fas fa-stop";
+            shareBtn.classList.add("btn-disabled-active");
+        } else {
+            shareIcon.className = "fas fa-desktop";
+            shareBtn.classList.remove("btn-disabled-active");
         }
-
-        const localTileVideo = document.querySelector("#tile-local video");
-        if (localTileVideo) {
-            localTileVideo.srcObject = screenStream;
-            localTileVideo.classList.remove("local-cam");
-        }
-
-        shareIcon.className = "fas fa-stop";
-        shareBtn.classList.add("btn-disabled-active");
-
-        screenTrack.onended = () => {
-            stopScreenShare();
-        };
     } catch (err) {
         console.error("Screen share cancelled or failed:", err);
     }
-}
-
-async function stopScreenShare() {
-    if (!screenStream) return;
-    screenStream.getTracks().forEach(t => t.stop());
-    screenStream = null;
-
-    const camTrack = localStream?.getVideoTracks()[0];
-    if (peerConnection && camTrack) {
-        const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
-        if (sender) {
-            await sender.replaceTrack(camTrack);
-            applySenderBitrate(peerConnection, "video", CAMERA_MAX_BITRATE, 24);
-        }
-    }
-
-    const localTileVideo = document.querySelector("#tile-local video");
-    if (localTileVideo && localStream) {
-        localTileVideo.srcObject = localStream;
-        localTileVideo.classList.add("local-cam");
-    }
-
-    document.querySelector("#screenShareBtn i").className = "fas fa-desktop";
-    document.getElementById("screenShareBtn").classList.remove("btn-disabled-active");
 }
 
 function toggleVideoZoom(event) {
