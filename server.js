@@ -507,7 +507,36 @@ app.get("/api/ice-servers", async (req, res) => {
         console.error("Failed to fetch TURN credentials:", err.message);
     }
 
-    return res.json({ iceServers: defaultStun, hasTurn: false });
+    // Fallback: Metered.ca TURN credentials (override via Render env vars above anytime)
+    const meteredTurnUser = process.env.TURN_USERNAME || "6716e69faeccc4bc3d1dc8f9";
+    const meteredTurnPass = process.env.TURN_CREDENTIAL || "eqz8mh95WA93+ASc";
+    return res.json({
+        iceServers: [
+            ...defaultStun,
+            { urls: "stun:stun.relay.metered.ca:80" },
+            {
+                urls: "turn:global.relay.metered.ca:80",
+                username: meteredTurnUser,
+                credential: meteredTurnPass
+            },
+            {
+                urls: "turn:global.relay.metered.ca:80?transport=tcp",
+                username: meteredTurnUser,
+                credential: meteredTurnPass
+            },
+            {
+                urls: "turn:global.relay.metered.ca:443",
+                username: meteredTurnUser,
+                credential: meteredTurnPass
+            },
+            {
+                urls: "turns:global.relay.metered.ca:443?transport=tcp",
+                username: meteredTurnUser,
+                credential: meteredTurnPass
+            }
+        ],
+        hasTurn: true
+    });
 });
 
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
