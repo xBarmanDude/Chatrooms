@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <title>Clique</title>
     <link rel="stylesheet" href="style.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -68,8 +68,13 @@
     <div id="main">
         <div id="chatHeader">
             <div id="chatHeaderLeft">
-                <div id="chatHeaderName">🌐 General</div>
-                <div id="chatHeaderStatus"></div>
+                <button id="mobileBackBtn" class="headerBtn" type="button" onclick="closeMobileChat()" title="Back" aria-label="Back to chats">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <div id="chatHeaderText">
+                    <div id="chatHeaderName">🌐 General</div>
+                    <div id="chatHeaderStatus"></div>
+                </div>
             </div>
             <div id="chatHeaderRight">
                 <button class="headerBtn" onclick="startAgoraCall()" title="Video Call">
@@ -638,6 +643,14 @@ function formatLastSeen(dateStr) {
     return `${Math.floor(diff / 86400)}d ago`;
 }
 
+function openMobileChat() {
+    document.getElementById("appContainer").classList.add("mobile-chat-open");
+}
+
+function closeMobileChat() {
+    document.getElementById("appContainer").classList.remove("mobile-chat-open");
+}
+
 function switchToGeneral() {
     isDM = false; dmTarget = ""; currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
     document.getElementById("chat").innerHTML = "";
@@ -645,6 +658,7 @@ function switchToGeneral() {
     document.getElementById("chatHeaderStatus").innerText = "";
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     document.getElementById("generalChannel").classList.add("active");
+    openMobileChat();
     socket.emit("joinRoom", currentRoom);
 }
 
@@ -658,6 +672,7 @@ function openDM(target, el) {
     unreadCounts[target] = 0;
     const badge = document.getElementById("badge-" + target);
     if (badge) badge.style.display = "none";
+    openMobileChat();
     socket.emit("joinDM", { from: username, to: target });
 }
 

@@ -26,6 +26,10 @@
 
 html, body {
     height: 100%;
+    height: 100dvh;
+    width: 100%;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -124,8 +128,9 @@ body {
     position: relative;
     z-index: 1;
     display: flex;
-    width: 100vw;
+    width: 100%;
     height: 100vh;
+    height: 100dvh;
     padding: 14px;
     gap: 14px;
 }
@@ -664,8 +669,21 @@ body {
 
 #chatHeaderLeft {
     display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+#chatHeaderText {
+    display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
+}
+
+#mobileBackBtn {
+    display: none;
+    flex-shrink: 0;
 }
 
 #chatHeaderName {
@@ -673,6 +691,9 @@ body {
     font-weight: 700;
     color: #fff;
     letter-spacing: -0.25px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 #chatHeaderStatus {
@@ -1775,26 +1796,264 @@ body.menu-open-state .messageWrapper:not(.menu-open):hover .msgActions {
     scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 }
 
-/* ── RESPONSIVE ── */
-@media (max-width: 720px) {
+/* ── RESPONSIVE / MOBILE ── */
+@media (hover: none) {
+    .msgActions {
+        opacity: 0.72;
+        pointer-events: auto;
+    }
+}
+
+@media (max-width: 768px) {
+    .orb {
+        filter: blur(70px);
+        opacity: 0.45;
+    }
+    .orb1 { width: 280px; height: 280px; }
+    .orb2 { width: 320px; height: 320px; }
+    .orb3 { width: 260px; height: 260px; }
+
     #appContainer {
         padding: 0;
         gap: 0;
+        overflow: hidden;
     }
+
+    /* Full-screen single-pane mobile navigation */
     #sidebar {
-        width: 220px;
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
         border-radius: 0;
-        border-left: none;
-        border-top: none;
-        border-bottom: none;
+        border: none;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        transform: translateX(0);
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        z-index: 20;
     }
+
     #main {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
         border-radius: 0;
-        border-right: none;
-        border-top: none;
-        border-bottom: none;
+        border: none;
+        padding-top: env(safe-area-inset-top);
+        transform: translateX(100%);
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        z-index: 30;
+    }
+
+    #appContainer.mobile-chat-open #sidebar {
+        transform: translateX(-28%);
+        pointer-events: none;
+    }
+
+    #appContainer.mobile-chat-open #main {
+        transform: translateX(0);
+    }
+
+    #mobileBackBtn {
+        display: flex;
+        width: 36px;
+        height: 36px;
+    }
+
+    /* Comfortable mobile sidebar sizing */
+    #sidebarTop {
+        padding: 16px 16px 12px;
+    }
+    #sidebarHeader {
+        font-size: 19px;
+    }
+    #userSearchWrap {
+        padding: 0 14px 10px;
+    }
+    #userSearchBox {
+        padding: 11px 13px;
+        border-radius: 14px;
+    }
+    #userSearchInput {
+        font-size: 16px;
+    }
+    #searchResults {
+        left: 14px;
+        right: 14px;
+        max-height: 48dvh;
+    }
+    .searchResultItem {
+        padding: 10px 12px;
+        min-height: 52px;
+    }
+    .sidebarItem {
+        margin: 4px 12px;
+        padding: 11px 12px;
+    }
+    .dmAvatar {
+        width: 42px;
+        height: 42px;
+    }
+    .dmName {
+        font-size: 15px;
+    }
+    .dmStatus {
+        font-size: 12px;
+    }
+    #sidebarBottom {
+        padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+        gap: 10px;
+    }
+    #settingsBtn, #logoutBtn {
+        padding: 12px;
+        font-size: 14px;
+    }
+
+    /* Comfortable mobile chat area */
+    #chatHeader {
+        padding: 10px 14px;
+        min-height: 58px;
+    }
+    #chatHeaderName {
+        font-size: 16px;
+    }
+    #chat {
+        padding: 12px 12px 10px;
+    }
+    .dateDivider {
+        margin: 14px 0 10px;
     }
     .msgRow {
-        max-width: 88%;
+        max-width: 92%;
+        gap: 6px;
+    }
+    .avatarCircle {
+        width: 26px;
+        height: 26px;
+        font-size: 9px;
+        margin-bottom: 18px;
+    }
+    .msg {
+        max-width: calc(100vw - 110px);
+        padding: 10px 13px;
+        font-size: 15px;
+        border-radius: 18px;
+    }
+    .msg-media-wrapper img,
+    .msg-media-wrapper video {
+        max-width: min(250px, 68vw) !important;
+        height: auto !important;
+    }
+    .doc-card {
+        width: min(250px, 70vw);
+        padding: 10px 12px;
+    }
+    .quoteBlock {
+        max-width: min(240px, 68vw);
+    }
+    .msgActions {
+        opacity: 0.78;
+        pointer-events: auto;
+        gap: 3px;
+        margin-bottom: 16px;
+    }
+    .actionBtn {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+    }
+
+    /* Mobile input dock + keyboard safe area */
+    #inputArea {
+        padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    }
+    #inputBox {
+        padding: 6px 7px;
+        border-radius: 22px;
+        gap: 6px;
+    }
+    #msg {
+        font-size: 16px;
+        padding: 8px 6px;
+    }
+    .attachBtn, .sendBtn {
+        width: 40px;
+        height: 40px;
+    }
+
+    /* Mobile video call layout (stacked portrait tiles) */
+    .video-modal-overlay {
+        padding: 0;
+    }
+    .video-modal-shell {
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        border: none;
+        padding: calc(16px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom));
+        gap: 14px;
+    }
+    #video-streams {
+        flex-direction: column;
+        flex: 1;
+        height: auto;
+        max-height: none;
+        padding: 8px;
+        gap: 10px;
+        border-radius: 18px;
+    }
+    .video-tile {
+        width: 100%;
+        min-height: 0;
+    }
+    #video-streams.focus-active .video-tile.floating-pip {
+        width: 108px !important;
+        height: 150px !important;
+        bottom: 12px;
+        right: 12px;
+    }
+    .video-controls {
+        gap: 12px;
+        padding: 8px 14px;
+    }
+    .control-btn {
+        width: 48px;
+        height: 48px;
+        font-size: 16px;
+    }
+
+    /* Mobile modals & login card */
+    #callPopup {
+        width: calc(100vw - 36px);
+        min-width: 0;
+        padding: 28px 22px;
+    }
+    .modal-content {
+        width: calc(100vw - 32px);
+        padding: 22px 20px;
+    }
+    #authBox {
+        width: calc(100vw - 32px);
+        padding: 32px 22px 26px;
+        border-radius: 24px;
+    }
+    #authBox input {
+        font-size: 16px;
+        height: 48px;
+    }
+    #authBox button {
+        height: 48px;
+    }
+    #toast {
+        bottom: calc(20px + env(safe-area-inset-bottom));
+        max-width: calc(100vw - 32px);
+        white-space: normal;
+        text-align: center;
     }
 }
