@@ -51,8 +51,12 @@ function emitToUser(username, event, payload) {
 function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+const crypto = require("crypto");
 const { AccessToken } = require("livekit-server-sdk");
 const webpush = require('web-push');
+
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
 
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb+srv://xBarmanDude:renderer425@cluster0.3mlsxhc.mongodb.net/chatapp?appName=Cluster0";
 const SESSION_SECRET = process.env.SESSION_SECRET || "chatapp_secret";
@@ -101,6 +105,9 @@ const Message = mongoose.model("Message", new mongoose.Schema({
 
 const User = mongoose.model("User", new mongoose.Schema({
     username: { type: String, unique: true },
+    email: { type: String, default: "" },
+    googleId: { type: String, default: "" },
+    authProvider: { type: String, default: "local" },
     password: String,
     avatar: { type: String, default: "" },
     bio: { type: String, default: "" },
@@ -109,6 +116,16 @@ const User = mongoose.model("User", new mongoose.Schema({
     outgoingRequests: { type: [String], default: [] },
     lastSeen: Date
 }));
+
+function isValidEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function getGoogleCallbackUrl(req) {
+    if (process.env.GOOGLE_CALLBACK_URL) return process.env.GOOGLE_CALLBACK_URL;
+    const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+    return `${proto}://${req.get("host")}/auth/google/callback`;
+}
 
 const Group = mongoose.model("Group", new mongoose.Schema({
     name: { type: String, required: true },
@@ -242,6 +259,7 @@ const PushSub = mongoose.model("PushSub", new mongoose.Schema({
     subscriptions: { type: [Object], default: [] }
 }));
 
+app.set("trust proxy", 1);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const sessionMiddleware = session({
@@ -269,13 +287,30 @@ app.get("/index.html", (req, res) => {
 app.post("/register", async (req, res) => {
     try {
         const username = (req.body.username || "").trim();
+        const email = (req.body.email || "").trim().toLowerCase();
         const password = (req.body.password || "").trim();
         if (!username || !password) return res.status(400).json({ error: "Username and password are required" });
-        if (username.length > 32) return res.status(400).json({ error: "Username must be 32 characters or fewer" });
-        const existing = await User.findOne({ username: { $regex: `^${escapeRegex(username)}$`, $options: "i" } });
-        if (existing) return res.json({ error: "Username already taken" });
+        if (username.length < 2 || username.length > 24) {
+            return res.status(400).json({ error: "Username must be 2–24 characters" });
+        }
+        if (!/^[a-zA-Z0-9._\- ]+$/.test(username)) {
+            return res.status(400).json({ error: "Username can only contain letters, numbers, spaces, . _ -" });
+        }
+        if (password.length < 4) {
+            return res.status(400).json({ error: "Password must be at least 4 characters" });
+        }
+        if (!email || !isValidEmail(email)) {
+            return res.status(400).json({ error: "Please enter a valid email address" });
+        }
+        const [existingUser, existingEmail] = await Promise.all([
+            User.findOne({ username: { $regex: `^${escapeRegex(username)}$`, $options: "i" } }).lean(),
+            User.findOne({ email }).lean()
+        ]);
+        if (existingUser) return res.json({ error: "Username already taken" });
+        if (existingEmail) return res.json({ error: "An account with this email already exists" });
+
         const hashed = await bcrypt.hash(password, 10);
-        await User.create({ username, password: hashed });
+        await User.create({ username, email, password: hashed, authProvider: "local" });
         req.session.username = username;
         res.json({ success: true });
     } catch (err) {
@@ -286,11 +321,18 @@ app.post("/register", async (req, res) => {
 
 app.post("/login", async (req, res) => {
     try {
-        const username = (req.body.username || "").trim();
+        const identifier = (req.body.username || req.body.identifier || "").trim();
         const password = (req.body.password || "").trim();
-        if (!username || !password) return res.status(400).json({ error: "Username and password are required" });
-        const user = await User.findOne({ username });
-        if (!user) return res.json({ error: "User not found" });
+        if (!identifier || !password) return res.status(400).json({ error: "Username/email and password are required" });
+
+        let user = await User.findOne({ username: identifier });
+        if (!user && identifier.includes("@")) {
+            user = await User.findOne({ email: identifier.toLowerCase() });
+        }
+        if (!user) return res.json({ error: "Account not found" });
+        if (!user.password) {
+            return res.json({ error: "This account uses Google Sign-In. Click 'Continue with Google' above." });
+        }
         const match = await bcrypt.compare(password, user.password);
         if (!match) return res.json({ error: "Wrong password" });
         req.session.username = user.username;
@@ -301,15 +343,166 @@ app.post("/login", async (req, res) => {
     }
 });
 
+// ── GOOGLE OAUTH 2.0 ──
+app.get("/auth/google", (req, res) => {
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+        return res.redirect("/?auth_error=" + encodeURIComponent("Google Sign-In is not configured on the server yet"));
+    }
+    const state = crypto.randomBytes(16).toString("hex");
+    req.session.oauthState = state;
+    const redirectUri = getGoogleCallbackUrl(req);
+    const params = new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "openid email profile",
+        access_type: "online",
+        prompt: "select_account",
+        state
+    });
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+app.get("/auth/google/callback", async (req, res) => {
+    try {
+        const { code, state, error } = req.query;
+        if (error) {
+            return res.redirect("/?auth_error=" + encodeURIComponent("Google sign-in was cancelled"));
+        }
+        if (!code || !state || state !== req.session.oauthState) {
+            return res.redirect("/?auth_error=" + encodeURIComponent("Invalid Google sign-in session. Please try again."));
+        }
+        delete req.session.oauthState;
+
+        const redirectUri = getGoogleCallbackUrl(req);
+        const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+                code: String(code),
+                client_id: GOOGLE_CLIENT_ID,
+                client_secret: GOOGLE_CLIENT_SECRET,
+                redirect_uri: redirectUri,
+                grant_type: "authorization_code"
+            })
+        });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData.access_token) {
+            console.error("Google token error:", tokenData);
+            return res.redirect("/?auth_error=" + encodeURIComponent("Could not verify Google account"));
+        }
+
+        const profileRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` }
+        });
+        const profile = await profileRes.json();
+        if (!profileRes.ok || !profile.sub || !profile.email) {
+            return res.redirect("/?auth_error=" + encodeURIComponent("Could not read Google profile"));
+        }
+
+        const email = profile.email.toLowerCase();
+        let user = await User.findOne({
+            $or: [{ googleId: profile.sub }, { email }]
+        });
+
+        if (user) {
+            let changed = false;
+            if (!user.googleId) { user.googleId = profile.sub; changed = true; }
+            if (!user.email) { user.email = email; changed = true; }
+            if (!user.avatar && profile.picture) { user.avatar = profile.picture; changed = true; }
+            if (changed) await user.save();
+            req.session.username = user.username;
+            return res.redirect("/");
+        }
+
+        req.session.pendingGoogleUser = {
+            googleId: profile.sub,
+            email,
+            name: profile.name || "",
+            picture: profile.picture || ""
+        };
+        return res.redirect("/choose-username.html");
+    } catch (err) {
+        console.error("Google callback error:", err);
+        return res.redirect("/?auth_error=" + encodeURIComponent("Google sign-in failed. Please try again."));
+    }
+});
+
+app.get("/auth/pending-google", (req, res) => {
+    const p = req.session.pendingGoogleUser;
+    if (!p) return res.status(404).json({ error: "No pending Google sign-in" });
+    res.json({ email: p.email, name: p.name, picture: p.picture });
+});
+
+app.get("/auth/check-username", async (req, res) => {
+    const u = (req.query.u || "").trim();
+    if (u.length < 2 || u.length > 24) {
+        return res.json({ available: false, error: "2–24 characters required" });
+    }
+    if (!/^[a-zA-Z0-9._\-]+$/.test(u)) {
+        return res.json({ available: false, error: "Use letters, numbers, . _ -" });
+    }
+    const existing = await User.findOne({ username: { $regex: `^${escapeRegex(u)}$`, $options: "i" } }).lean();
+    res.json({ available: !existing, error: existing ? "Already taken" : "" });
+});
+
+app.post("/auth/complete-google", async (req, res) => {
+    try {
+        const pending = req.session.pendingGoogleUser;
+        if (!pending || !pending.googleId || !pending.email) {
+            return res.status(400).json({ error: "Google session expired. Please sign in again." });
+        }
+        const username = (req.body.username || "").trim();
+        if (username.length < 2 || username.length > 24) {
+            return res.status(400).json({ error: "Username must be 2–24 characters" });
+        }
+        if (!/^[a-zA-Z0-9._\-]+$/.test(username)) {
+            return res.status(400).json({ error: "Use only letters, numbers, . _ -" });
+        }
+        const [existingUser, existingEmail] = await Promise.all([
+            User.findOne({ username: { $regex: `^${escapeRegex(username)}$`, $options: "i" } }).lean(),
+            User.findOne({ $or: [{ googleId: pending.googleId }, { email: pending.email }] }).lean()
+        ]);
+        if (existingEmail) {
+            delete req.session.pendingGoogleUser;
+            req.session.username = existingEmail.username;
+            return res.json({ success: true, username: existingEmail.username });
+        }
+        if (existingUser) {
+            return res.json({ error: "That username is already taken" });
+        }
+
+        await User.create({
+            username,
+            email: pending.email,
+            googleId: pending.googleId,
+            authProvider: "google",
+            avatar: pending.picture || ""
+        });
+        delete req.session.pendingGoogleUser;
+        req.session.username = username;
+        res.json({ success: true, username });
+    } catch (err) {
+        console.error("complete-google error:", err);
+        res.status(500).json({ error: "Could not complete account setup" });
+    }
+});
+
 app.get("/logout", (req, res) => {
     req.session.destroy();
     res.redirect("/");
 });
 
 app.get("/session", async (req, res) => {
-    if (!req.session.username) return res.json({ username: "Anonymous", avatar: "", bio: "" });
-    const user = await User.findOne({ username: req.session.username }, "avatar bio").lean();
-    res.json({ username: req.session.username, avatar: user?.avatar || "", bio: user?.bio || "" });
+    if (!req.session.username) return res.json({ username: "Anonymous", avatar: "", bio: "", email: "", hasPassword: false });
+    const user = await User.findOne({ username: req.session.username }, "avatar bio email password").lean();
+    res.json({
+        username: req.session.username,
+        avatar: user?.avatar || "",
+        bio: user?.bio || "",
+        email: user?.email || "",
+        hasPassword: Boolean(user?.password)
+    });
 });
 
 app.get("/users", async (req, res) => {
@@ -835,6 +1028,19 @@ app.post("/update-profile", upload.single("avatar"), async (req, res) => {
         if (typeof req.body.bio === "string") {
             update.bio = req.body.bio.trim().slice(0, 120);
         }
+        if (typeof req.body.email === "string") {
+            const cleanedEmail = req.body.email.trim().toLowerCase();
+            if (cleanedEmail) {
+                if (!isValidEmail(cleanedEmail)) {
+                    return res.status(400).json({ success: false, error: "Invalid email address" });
+                }
+                const conflict = await User.findOne({ email: cleanedEmail, username: { $ne: req.session.username } }).lean();
+                if (conflict) {
+                    return res.status(400).json({ success: false, error: "Email already linked to another account" });
+                }
+                update.email = cleanedEmail;
+            }
+        }
         if (req.file) {
             const result = await new Promise((resolve, reject) => {
                 cloudinary.uploader.upload_stream(
@@ -848,9 +1054,9 @@ app.post("/update-profile", upload.single("avatar"), async (req, res) => {
             return res.json({ success: true });
         }
         await User.updateOne({ username: req.session.username }, { $set: update });
-        const userDoc = await User.findOne({ username: req.session.username }, "avatar bio").lean();
+        const userDoc = await User.findOne({ username: req.session.username }, "avatar bio email").lean();
         io.emit("usersUpdated");
-        res.json({ success: true, avatar: userDoc?.avatar || "", bio: userDoc?.bio || "" });
+        res.json({ success: true, avatar: userDoc?.avatar || "", bio: userDoc?.bio || "", email: userDoc?.email || "" });
     } catch (err) {
         console.error(err);
         res.status(500).json({ success: false, error: "Failed to update profile" });
@@ -862,19 +1068,24 @@ app.post("/change-password", async (req, res) => {
     try {
         const currentPassword = (req.body.currentPassword || "").trim();
         const newPassword = (req.body.newPassword || "").trim();
-        if (!currentPassword || !newPassword) {
-            return res.status(400).json({ success: false, error: "Both current and new password are required" });
+        if (!newPassword) {
+            return res.status(400).json({ success: false, error: "New password is required" });
         }
         if (newPassword.length < 4) {
             return res.status(400).json({ success: false, error: "New password must be at least 4 characters" });
         }
         const user = await User.findOne({ username: req.session.username });
         if (!user) return res.status(404).json({ success: false, error: "User not found" });
-        const ok = await bcrypt.compare(currentPassword, user.password);
-        if (!ok) return res.json({ success: false, error: "Current password is incorrect" });
+        if (user.password) {
+            if (!currentPassword) {
+                return res.status(400).json({ success: false, error: "Current password is required" });
+            }
+            const ok = await bcrypt.compare(currentPassword, user.password);
+            if (!ok) return res.json({ success: false, error: "Current password is incorrect" });
+        }
         user.password = await bcrypt.hash(newPassword, 10);
         await user.save();
-        res.json({ success: true });
+        res.json({ success: true, hasPassword: true });
     } catch (err) {
         console.error(err);
         res.status(500).json({ success: false, error: "Failed to change password" });

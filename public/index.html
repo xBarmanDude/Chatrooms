@@ -184,12 +184,16 @@
                 <p>Logged in as: <strong id="settingsUsernameDisplay">User</strong></p>
             </div>
             <div class="settingsField">
+                <label for="settingsEmailInput">Email</label>
+                <input id="settingsEmailInput" type="email" placeholder="Link an email (optional)">
+            </div>
+            <div class="settingsField">
                 <label for="settingsBioInput">Bio / Status</label>
                 <input id="settingsBioInput" type="text" maxlength="120" placeholder="Add a short status or bio...">
             </div>
             <button id="saveSettingsBtn" onclick="saveUserProfile()">Save Profile</button>
             <div class="settingsDivider"></div>
-            <button type="button" class="togglePwdBtn" onclick="togglePasswordSection()">Change Password</button>
+            <button type="button" id="togglePwdBtn" class="togglePwdBtn" onclick="togglePasswordSection()">Change Password</button>
             <div id="changePwdSection" style="display:none"></div>
         </div>
     </div>
@@ -332,6 +336,8 @@ const socket = io();
 let username = "";
 let userAvatar = "";
 let userBio = "";
+let userEmail = "";
+let userHasPassword = true;
 let currentRoom = "general";
 let isDM = false;
 let isGroup = false;
@@ -455,6 +461,8 @@ fetch("/session")
         username = data.username;
         userAvatar = data.avatar || "";
         userBio = data.bio || "";
+        userEmail = data.email || "";
+        userHasPassword = data.hasPassword !== false;
         socket.emit("userOnline", username);
         socket.emit("subscribeAllDMs", username);
         socket.emit("subscribeAllGroups");
@@ -2337,7 +2345,9 @@ function toggleVideoZoom(event) {
 
 function openSettingsModal() {
     document.getElementById("settingsUsernameDisplay").innerText = username;
+    document.getElementById("settingsEmailInput").value = userEmail || "";
     document.getElementById("settingsBioInput").value = userBio || "";
+    document.getElementById("togglePwdBtn").innerText = userHasPassword ? "Change Password" : "Set a Password (optional)";
     document.getElementById("avatarUploadInput").value = "";
     const pwdSec = document.getElementById("changePwdSection");
     pwdSec.style.display = "none";
@@ -2382,15 +2392,16 @@ function togglePasswordSection() {
     if (sec.style.display === "none") {
         // Dynamically mount password inputs only when opened so Chrome never treats search as a login field
         sec.innerHTML = `
+            ${userHasPassword ? `
             <div class="settingsField">
                 <label for="currentPwdInput">Current password</label>
                 <input id="currentPwdInput" type="password" autocomplete="current-password" placeholder="Current password">
-            </div>
+            </div>` : ""}
             <div class="settingsField">
                 <label for="newPwdInput">New password</label>
                 <input id="newPwdInput" type="password" autocomplete="new-password" placeholder="New password (min 4 chars)">
             </div>
-            <button type="button" class="secondaryGlassBtn" onclick="submitChangePassword()">Update Password</button>
+            <button type="button" class="secondaryGlassBtn" onclick="submitChangePassword()">${userHasPassword ? "Update Password" : "Save Password"}</button>
         `;
         sec.style.display = "block";
     } else {
@@ -2404,8 +2415,8 @@ async function submitChangePassword() {
     const newEl = document.getElementById("newPwdInput");
     const currentPassword = (curEl?.value || "").trim();
     const newPassword = (newEl?.value || "").trim();
-    if (!currentPassword || !newPassword) {
-        showToast("Enter both current and new password");
+    if ((userHasPassword && !currentPassword) || !newPassword) {
+        showToast(userHasPassword ? "Enter both current and new password" : "Enter a new password");
         return;
     }
     try {
@@ -2416,6 +2427,8 @@ async function submitChangePassword() {
         });
         const data = await res.json();
         if (data.success) {
+            userHasPassword = true;
+            document.getElementById("togglePwdBtn").innerText = "Change Password";
             showToast("Password updated!");
             const sec = document.getElementById("changePwdSection");
             sec.style.display = "none";
@@ -2431,10 +2444,12 @@ async function submitChangePassword() {
 function saveUserProfile() {
     const fileInput = document.getElementById("avatarUploadInput");
     const bioVal = document.getElementById("settingsBioInput").value.trim();
+    const emailVal = document.getElementById("settingsEmailInput").value.trim();
     showToast("Saving Profile...");
     const formData = new FormData();
     if (fileInput.files[0]) formData.append("avatar", fileInput.files[0]);
     formData.append("bio", bioVal);
+    if (emailVal) formData.append("email", emailVal);
 
     fetch("/update-profile", { method: "POST", body: formData })
         .then(r => r.json())
@@ -2442,6 +2457,7 @@ function saveUserProfile() {
             if (data.success) {
                 if (data.avatar !== undefined) userAvatar = data.avatar;
                 if (data.bio !== undefined) userBio = data.bio;
+                if (data.email !== undefined) userEmail = data.email;
                 showToast("Profile Updated!");
                 closeSettingsModal();
                 loadUsers();

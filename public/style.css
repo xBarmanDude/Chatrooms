@@ -3006,3 +3006,103 @@ input[type="search"]::-webkit-search-results-decoration {
     transform: translateY(-1px);
     filter: brightness(1.06);
 }
+
+/* ── GOOGLE AUTH BUTTON & ONBOARDING ── */
+.googleAuthBtn {
+    width: 100%;
+    height: 46px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 22px rgba(0, 0, 0, 0.25);
+    color: #fff;
+    font-size: 14.5px;
+    font-weight: 600;
+    font-family: inherit;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+.googleAuthBtn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.26);
+    transform: translateY(-1px);
+}
+
+.authOrDivider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    margin: 4px 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+}
+.authOrDivider::before,
+.authOrDivider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.10);
+}
+
+.googleProfileChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    margin-bottom: 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    max-width: 100%;
+}
+.googleProfileChip img {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+.googleProfileChip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.availabilityHint {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding-left: 4px;
+    min-height: 16px;
+}
+.availabilityHint.ok { color: var(--accent); }
+.availabilityHint.bad { color: var(--danger); }
+
+.settingsField input[type="email"] {
+    width: 100%;
+    padding: 10px 13px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+}
+.settingsField input[type="email"]:focus {
+    border-color: rgba(16, 217, 126, 0.5);
+}
+@media (max-width: 768px) {
+    .settingsField input[type="email"] {
+        font-size: 16px;
+    }
+}

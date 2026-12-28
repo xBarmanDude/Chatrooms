@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    <title>Clique — Choose Username</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/png" href="/favicon/favicon-96x96.png" sizes="96x96" />
+    <link rel="icon" type="image/svg+xml" href="/favicon/favicon.svg" />
+    <link rel="shortcut icon" href="/favicon/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png" />
+    <link rel="manifest" href="/favicon/site.webmanifest" />
+</head>
+<body class="authPage">
+<div class="ambientBg" aria-hidden="true">
+    <div class="orb orb1"></div>
+    <div class="orb orb2"></div>
+    <div class="orb orb3"></div>
+</div>
+
+<div id="authBox">
+    <div class="authBrand">
+        <span class="brandMark large">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </span>
+        <span class="authBrandName">Clique</span>
+    </div>
+    <h3>Choose your username</h3>
+    <p class="authSubtitle">Friends will search this name to invite you to their Clique</p>
+
+    <div class="googleProfileChip" id="googleProfileChip" style="display:none">
+        <img id="googleAvatar" src="" alt="" style="display:none">
+        <span id="googleEmail"></span>
+    </div>
+
+    <form id="usernameForm" onsubmit="completeSetup(event)" style="width:100%;display:flex;flex-direction:column;gap:10px;">
+        <input id="pickUsername" type="text" placeholder="e.g. aryan_md" maxlength="24" autocomplete="off" oninput="onPickInput(this.value)" required>
+        <div id="availabilityHint" class="availabilityHint">2–24 characters · letters, numbers, . _ -</div>
+        <button id="enterBtn" type="submit">Enter Clique</button>
+    </form>
+    <p id="error" class="authError"></p>
+    <p class="authToggle"><a href="/logout" style="color:var(--text-muted);text-decoration:none;">Use a different account</a></p>
+</div>
+
+<script>
+let checkTimer = null;
+let lastAvailable = false;
+
+fetch("/auth/pending-google")
+    .then(r => {
+        if (!r.ok) { window.location.href = "/"; return null; }
+        return r.json();
+    })
+    .then(data => {
+        if (!data) return;
+        document.getElementById("googleEmail").innerText = data.email;
+        if (data.picture) {
+            const img = document.getElementById("googleAvatar");
+            img.src = data.picture;
+            img.style.display = "block";
+        }
+        document.getElementById("googleProfileChip").style.display = "inline-flex";
+    })
+    .catch(() => { window.location.href = "/"; });
+
+function onPickInput(val) {
+    const u = val.trim();
+    const hint = document.getElementById("availabilityHint");
+    clearTimeout(checkTimer);
+    lastAvailable = false;
+    if (!u) {
+        hint.className = "availabilityHint";
+        hint.innerText = "2–24 characters · letters, numbers, . _ -";
+        return;
+    }
+    hint.className = "availabilityHint";
+    hint.innerText = "Checking availability...";
+    checkTimer = setTimeout(async () => {
+        try {
+            const r = await fetch(`/auth/check-username?u=${encodeURIComponent(u)}`);
+            const data = await r.json();
+            if (data.available) {
+                lastAvailable = true;
+                hint.className = "availabilityHint ok";
+                hint.innerText = `✓ "${u}" is available`;
+            } else {
+                lastAvailable = false;
+                hint.className = "availabilityHint bad";
+                hint.innerText = `✗ ${data.error || "Unavailable"}`;
+            }
+        } catch (err) {
+            hint.innerText = "Could not check availability";
+        }
+    }, 250);
+}
+
+async function completeSetup(e) {
+    e.preventDefault();
+    const errorEl = document.getElementById("error");
+    errorEl.innerText = "";
+    const username = document.getElementById("pickUsername").value.trim();
+    if (!username) return;
+    try {
+        const res = await fetch("/auth/complete-google", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username })
+        });
+        const data = await res.json();
+        if (data.success) {
+            window.location.href = "/";
+        } else {
+            errorEl.innerText = data.error || "Could not create account";
+        }
+    } catch (err) {
+        errorEl.innerText = "Could not connect to server";
+    }
+}
+</script>
+</body>
+</html>
