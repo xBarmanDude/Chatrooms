@@ -147,7 +147,10 @@
 
 <div id="videoModal" class="video-modal-overlay" style="display: none;">
     <div class="video-modal-shell">
-        <h3 id="videoCallTitle">Video Call</h3>
+        <div class="video-header">
+            <h3 id="videoCallTitle">Video Call</h3>
+            <span id="callRouteBadge" class="call-route-badge" style="display:none"></span>
+        </div>
         <div id="video-streams"></div>
         <div class="video-controls">
            <button id="muteBtn" onclick="toggleAudio()" class="control-btn" title="Mute Microphone">
@@ -898,6 +901,88 @@ const FALLBACK_ICE_SERVERS = [
 let cachedIceConfig = null;
 let hasTurnConfigured = false;
 let didIceRestart = false;
+let callStatsInterval = null;
+let activeCallLabel = "";
+
+const CAMERA_MAX_BITRATE = 450_000; // ~450 kbps (~3.3 MB/min per direction)
+const SCREEN_MAX_BITRATE = 1_200_000; // ~1.2 Mbps for sharp text during screen share
+const AUDIO_MAX_BITRATE = 48_000; // ~48 kbps crisp Opus voice
+
+async function applySenderBitrate(pc, kind, maxBitrate, maxFramerate) {
+    if (!pc) return;
+    const sender = pc.getSenders().find(s => s.track && s.track.kind === kind);
+    if (!sender || !sender.getParameters || !sender.setParameters) return;
+    try {
+        const params = sender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+        }
+        params.encodings[0].maxBitrate = maxBitrate;
+        if (maxFramerate && kind === "video") {
+            params.encodings[0].maxFramerate = maxFramerate;
+        }
+        if (kind === "video") {
+            params.degradationPreference = "maintain-framerate";
+        }
+        await sender.setParameters(params);
+    } catch (err) {
+        console.warn(`Bitrate cap skipped (${kind}):`, err);
+    }
+}
+
+async function updateCallRouteBadge(pc) {
+    const badge = document.getElementById("callRouteBadge");
+    if (!pc || !badge || !pc.getStats) return;
+    try {
+        const stats = await pc.getStats();
+        let activePair = null;
+        stats.forEach(report => {
+            if (report.type === "candidate-pair" && report.state === "succeeded" && report.nominated) {
+                activePair = report;
+            }
+        });
+        if (!activePair) {
+            stats.forEach(report => {
+                if (report.type === "transport" && report.selectedCandidatePairId) {
+                    activePair = stats.get(report.selectedCandidatePairId);
+                }
+            });
+        }
+        if (!activePair) return;
+
+        const localCand = stats.get(activePair.localCandidateId);
+        const remoteCand = stats.get(activePair.remoteCandidateId);
+        const isRelayed = localCand?.candidateType === "relay" || remoteCand?.candidateType === "relay";
+        const isIPv6 = localCand?.address && localCand.address.includes(":");
+
+        if (isRelayed) {
+            badge.innerText = "TURN Relay";
+            badge.className = "call-route-badge relay";
+        } else {
+            badge.innerText = isIPv6 ? "Direct P2P (IPv6)" : "Direct P2P";
+            badge.className = "call-route-badge p2p";
+        }
+        badge.style.display = "inline-flex";
+    } catch (err) {}
+}
+
+function startCallStatsPolling(pc) {
+    stopCallStatsPolling();
+    updateCallRouteBadge(pc);
+    callStatsInterval = setInterval(() => updateCallRouteBadge(pc), 3000);
+}
+
+function stopCallStatsPolling() {
+    if (callStatsInterval) {
+        clearInterval(callStatsInterval);
+        callStatsInterval = null;
+    }
+    const badge = document.getElementById("callRouteBadge");
+    if (badge) {
+        badge.style.display = "none";
+        badge.innerText = "";
+    }
+}
 
 async function getRtcConfig() {
     try {
@@ -908,6 +993,9 @@ async function getRtcConfig() {
                 hasTurnConfigured = Boolean(data.hasTurn);
                 cachedIceConfig = {
                     iceServers: data.iceServers,
+                    iceTransportPolicy: "all",
+                    bundlePolicy: "max-bundle",
+                    rtcpMuxPolicy: "require",
                     iceCandidatePoolSize: 10
                 };
                 return cachedIceConfig;
@@ -917,7 +1005,13 @@ async function getRtcConfig() {
         console.warn("ICE config fetch failed, using default STUN:", err);
     }
     hasTurnConfigured = false;
-    return { iceServers: FALLBACK_ICE_SERVERS, iceCandidatePoolSize: 10 };
+    return {
+        iceServers: FALLBACK_ICE_SERVERS,
+        iceTransportPolicy: "all",
+        bundlePolicy: "max-bundle",
+        rtcpMuxPolicy: "require",
+        iceCandidatePoolSize: 10
+    };
 }
 
 function ensureVideoTile(id, label, stream, isLocal) {
@@ -958,15 +1052,25 @@ async function getLocalMedia() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error("Camera/mic not supported in this browser (requires HTTPS)");
     }
+    const audioConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+    };
     try {
         return await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user" },
-            audio: true
+            video: {
+                facingMode: "user",
+                width: { ideal: 640, max: 960 },
+                height: { ideal: 480, max: 720 },
+                frameRate: { ideal: 24, max: 30 }
+            },
+            audio: audioConstraints
         });
     } catch (err) {
         // Fallback to audio-only if camera is unavailable
         try {
-            const audioOnly = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+            const audioOnly = await navigator.mediaDevices.getUserMedia({ video: false, audio: audioConstraints });
             showToast("Camera unavailable — joined with audio only");
             isVideoMuted = true;
             document.querySelector("#videoBtn i").className = "fas fa-video-slash";
@@ -1025,6 +1129,9 @@ function createPeerConnection(peerUsername, room, rtcConfig) {
         } else if (iceState === "connected" || iceState === "completed") {
             didIceRestart = false;
             document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
+            applySenderBitrate(pc, "video", screenStream ? SCREEN_MAX_BITRATE : CAMERA_MAX_BITRATE, 24);
+            applySenderBitrate(pc, "audio", AUDIO_MAX_BITRATE);
+            startCallStatsPolling(pc);
         } else if (iceState === "disconnected") {
             document.getElementById("videoCallTitle").innerText = `Reconnecting to ${peerUsername}...`;
             if (!didIceRestart && typeof pc.restartIce === "function") {
@@ -1045,6 +1152,9 @@ function createPeerConnection(peerUsername, room, rtcConfig) {
         console.log("WebRTC connection state:", state);
         if (state === "connected") {
             document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
+            applySenderBitrate(pc, "video", screenStream ? SCREEN_MAX_BITRATE : CAMERA_MAX_BITRATE, 24);
+            applySenderBitrate(pc, "audio", AUDIO_MAX_BITRATE);
+            startCallStatsPolling(pc);
         }
     };
 
@@ -1207,6 +1317,7 @@ async function acceptVideoCall() {
 }
 
 function endVideoCall(notifyPeer = true, toastMessage = "Call ended") {
+    stopCallStatsPolling();
     const peerToNotify = activeCallPeer;
     const roomToNotify = activeCallRoom;
 
@@ -1309,7 +1420,10 @@ async function toggleScreenShare() {
 
         if (peerConnection) {
             const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
-            if (sender) await sender.replaceTrack(screenTrack);
+            if (sender) {
+                await sender.replaceTrack(screenTrack);
+                applySenderBitrate(peerConnection, "video", SCREEN_MAX_BITRATE, 24);
+            }
         }
 
         const localTileVideo = document.querySelector("#tile-local video");
@@ -1337,7 +1451,10 @@ async function stopScreenShare() {
     const camTrack = localStream?.getVideoTracks()[0];
     if (peerConnection && camTrack) {
         const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === "video");
-        if (sender) await sender.replaceTrack(camTrack);
+        if (sender) {
+            await sender.replaceTrack(camTrack);
+            applySenderBitrate(peerConnection, "video", CAMERA_MAX_BITRATE, 24);
+        }
     }
 
     const localTileVideo = document.querySelector("#tile-local video");
