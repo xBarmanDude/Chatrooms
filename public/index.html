@@ -888,14 +888,37 @@ document.getElementById("imageInput").addEventListener("change", async function 
     this.value = "";
 });
 
-// ── NATIVE WEBRTC VIDEO CALLS (FREE, NO AGORA) ──
-const RTC_CONFIG = {
-    iceServers: [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:19302" }
-    ]
-};
+// ── NATIVE WEBRTC VIDEO CALLS (FREE STUN + OPTIONAL TURN RELAY) ──
+const FALLBACK_ICE_SERVERS = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" }
+];
+let cachedIceConfig = null;
+let hasTurnConfigured = false;
+let didIceRestart = false;
+
+async function getRtcConfig() {
+    try {
+        const res = await fetch("/api/ice-servers");
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+                hasTurnConfigured = Boolean(data.hasTurn);
+                cachedIceConfig = {
+                    iceServers: data.iceServers,
+                    iceCandidatePoolSize: 10
+                };
+                return cachedIceConfig;
+            }
+        }
+    } catch (err) {
+        console.warn("ICE config fetch failed, using default STUN:", err);
+    }
+    hasTurnConfigured = false;
+    return { iceServers: FALLBACK_ICE_SERVERS, iceCandidatePoolSize: 10 };
+}
 
 function ensureVideoTile(id, label, stream, isLocal) {
     const container = document.getElementById("video-streams");
@@ -920,7 +943,13 @@ function ensureVideoTile(id, label, stream, isLocal) {
     const videoEl = tile.querySelector("video");
     if (videoEl && stream && videoEl.srcObject !== stream) {
         videoEl.srcObject = stream;
-        videoEl.play().catch(() => {});
+        videoEl.play().catch((err) => {
+            if (!isLocal) {
+                console.warn("Remote autoplay blocked:", err);
+                showToast("Tap the video to enable sound");
+                tile.addEventListener("click", () => videoEl.play().catch(() => {}), { once: true });
+            }
+        });
     }
     return tile;
 }
@@ -949,12 +978,12 @@ async function getLocalMedia() {
     }
 }
 
-function createPeerConnection(peerUsername, room) {
+function createPeerConnection(peerUsername, room, rtcConfig) {
     if (peerConnection) {
         try { peerConnection.close(); } catch (e) {}
     }
-    iceCandidateQueue = [];
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    didIceRestart = false;
+    const pc = new RTCPeerConnection(rtcConfig || cachedIceConfig || { iceServers: FALLBACK_ICE_SERVERS, iceCandidatePoolSize: 10 });
 
     if (localStream) {
         localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
@@ -962,9 +991,15 @@ function createPeerConnection(peerUsername, room) {
 
     pc.onicecandidate = (event) => {
         if (event.candidate) {
+            const plainCandidate = event.candidate.toJSON ? event.candidate.toJSON() : {
+                candidate: event.candidate.candidate,
+                sdpMid: event.candidate.sdpMid,
+                sdpMLineIndex: event.candidate.sdpMLineIndex,
+                usernameFragment: event.candidate.usernameFragment
+            };
             socket.emit("webrtc-ice-candidate", {
                 to: peerUsername,
-                candidate: event.candidate,
+                candidate: plainCandidate,
                 room
             });
         }
@@ -981,14 +1016,35 @@ function createPeerConnection(peerUsername, room) {
         document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
     };
 
+    pc.oniceconnectionstatechange = () => {
+        if (!peerConnection) return;
+        const iceState = pc.iceConnectionState;
+        console.log("WebRTC ICE state:", iceState);
+        if (iceState === "checking") {
+            document.getElementById("videoCallTitle").innerText = `Connecting to ${peerUsername}...`;
+        } else if (iceState === "connected" || iceState === "completed") {
+            didIceRestart = false;
+            document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
+        } else if (iceState === "disconnected") {
+            document.getElementById("videoCallTitle").innerText = `Reconnecting to ${peerUsername}...`;
+            if (!didIceRestart && typeof pc.restartIce === "function") {
+                didIceRestart = true;
+                pc.restartIce();
+            }
+        } else if (iceState === "failed") {
+            const msg = hasTurnConfigured
+                ? "Call connection failed — network blocked media"
+                : "Network blocked direct P2P — TURN relay needed on Render";
+            endVideoCall(true, msg);
+        }
+    };
+
     pc.onconnectionstatechange = () => {
         if (!peerConnection) return;
         const state = pc.connectionState;
+        console.log("WebRTC connection state:", state);
         if (state === "connected") {
             document.getElementById("videoCallTitle").innerText = `In Call with ${peerUsername}`;
-        } else if (state === "failed") {
-            showToast("Call connection lost");
-            endVideoCall(true, "Call connection failed");
         }
     };
 
@@ -1019,7 +1075,8 @@ async function startVideoCall() {
     try {
         document.getElementById("videoModal").style.display = "flex";
         document.getElementById("videoCallTitle").innerText = `Calling ${dmTarget}...`;
-        localStream = await getLocalMedia();
+        const [stream] = await Promise.all([getLocalMedia(), getRtcConfig()]);
+        localStream = stream;
         ensureVideoTile("tile-local", "You", localStream, true);
         socket.emit("call-invite", { to: dmTarget, from: username, room: roomName });
         showToast("Calling " + dmTarget + "...");
@@ -1056,10 +1113,15 @@ socket.on("call-accepted", async ({ from, room }) => {
     if (!activeCallPeer || activeCallPeer !== from) return;
     try {
         document.getElementById("videoCallTitle").innerText = `Connecting to ${from}...`;
-        const pc = createPeerConnection(from, room);
+        const rtcConfig = cachedIceConfig || await getRtcConfig();
+        const pc = createPeerConnection(from, room, rtcConfig);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socket.emit("webrtc-offer", { to: from, offer, room });
+        socket.emit("webrtc-offer", {
+            to: from,
+            offer: { type: offer.type, sdp: offer.sdp },
+            room
+        });
     } catch (err) {
         console.error("Offer error:", err);
         endVideoCall(true, "Failed to start call");
@@ -1070,12 +1132,17 @@ socket.on("webrtc-offer", async ({ from, offer, room }) => {
     try {
         activeCallPeer = from;
         activeCallRoom = room;
-        const pc = createPeerConnection(from, room);
+        const rtcConfig = cachedIceConfig || await getRtcConfig();
+        const pc = createPeerConnection(from, room, rtcConfig);
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         await flushIceCandidates();
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        socket.emit("webrtc-answer", { to: from, answer, room });
+        socket.emit("webrtc-answer", {
+            to: from,
+            answer: { type: answer.type, sdp: answer.sdp },
+            room
+        });
     } catch (err) {
         console.error("Answer error:", err);
         endVideoCall(true, "Failed to connect call");
@@ -1128,7 +1195,8 @@ async function acceptVideoCall() {
     try {
         document.getElementById("videoModal").style.display = "flex";
         document.getElementById("videoCallTitle").innerText = `Connecting to ${caller}...`;
-        localStream = await getLocalMedia();
+        const [stream] = await Promise.all([getLocalMedia(), getRtcConfig()]);
+        localStream = stream;
         ensureVideoTile("tile-local", "You", localStream, true);
         socket.emit("call-accept", { to: caller, from: username, room });
     } catch (err) {

@@ -465,6 +465,51 @@ app.post("/upload", upload.single("image"), async (req, res) => {
     }
 });
 
+app.get("/api/ice-servers", async (req, res) => {
+    if (!req.session.username) return res.status(401).json({ error: "Unauthorized" });
+
+    const defaultStun = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun2.l.google.com:19302" },
+        { urls: "stun:stun.cloudflare.com:3478" }
+    ];
+
+    try {
+        // Option 1: Metered.ca free TURN API (set METERED_DOMAIN & METERED_API_KEY in Render)
+        if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
+            const url = `https://${process.env.METERED_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
+            const resp = await fetch(url);
+            if (resp.ok) {
+                const turnServers = await resp.json();
+                if (Array.isArray(turnServers) && turnServers.length > 0) {
+                    return res.json({ iceServers: [...defaultStun, ...turnServers], hasTurn: true });
+                }
+            }
+        }
+
+        // Option 2: Generic static TURN credentials (set TURN_URL, TURN_USERNAME, TURN_CREDENTIAL in Render)
+        if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+            const urls = process.env.TURN_URL.split(",").map(s => s.trim()).filter(Boolean);
+            return res.json({
+                iceServers: [
+                    ...defaultStun,
+                    {
+                        urls,
+                        username: process.env.TURN_USERNAME,
+                        credential: process.env.TURN_CREDENTIAL
+                    }
+                ],
+                hasTurn: true
+            });
+        }
+    } catch (err) {
+        console.error("Failed to fetch TURN credentials:", err.message);
+    }
+
+    return res.json({ iceServers: defaultStun, hasTurn: false });
+});
+
 app.post("/update-profile", upload.single("avatar"), async (req, res) => {
     if (!req.session.username) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
