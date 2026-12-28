@@ -868,12 +868,12 @@ body {
 .msg.me {
     position: relative;
     color: #fff;
-    background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 52%, #9333ea 100%);
-    border: 1px solid rgba(196, 181, 253, 0.40);
+    background: linear-gradient(135deg, #0284c7 0%, #4f46e5 55%, #7c3aed 100%);
+    border: 1px solid rgba(165, 180, 252, 0.22);
     border-bottom-right-radius: 7px;
-    box-shadow: 0 12px 32px rgba(99, 102, 241, 0.38), 0 0 22px rgba(34, 211, 238, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    overflow: hidden;
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
-.msg.me::before { content: ""; position: absolute; top: 1px; left: 2px; right: 2px; height: 45%; border-radius: 20px 20px 40px 40px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), transparent); pointer-events: none; }
 
 .msgActions { display: flex; gap: 5px; align-items: center; opacity: 0; pointer-events: none; transition: opacity 0.18s; margin-bottom: 18px; }
 .messageWrapper:hover .msgActions, .messageWrapper.menu-open .msgActions { opacity: 1; pointer-events: auto; }
