@@ -87,8 +87,13 @@
         <!-- Horizontal active/quick jump story strip -->
         <div id="quickStrip" class="quickStrip" style="display:none"></div>
 
+        <div id="deckFilterBar" class="deckFilterBar" style="display:none">
+            <span id="deckFilterLabel">Groups</span>
+            <button type="button" class="deckFilterReset" onclick="setDeckFilter('all')">Show all</button>
+        </div>
+
         <div class="deckScroll">
-            <div class="sectionLabel">01 // CHANNEL</div>
+            <div class="sectionLabel" id="channelSectionAnchor">01 // CHANNEL</div>
             <div class="sidebarItem active" id="generalChannel" onclick="switchToGeneral()">
                 <span class="itemIcon">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
@@ -269,7 +274,7 @@
     </div>
 </div>
 
-<div id="settingsModal" class="modal-overlay" style="display: none;">
+<div id="settingsModal" class="modal-overlay" style="display: none;" onclick="if(event.target===this) closeSettingsModal()">
     <div class="modal-content modal-scrollable">
         <div class="modal-header">
             <h3>Account Settings</h3>
@@ -302,7 +307,7 @@
 </div>
 
 <!-- CREATE GROUP MODAL -->
-<div id="createGroupModal" class="modal-overlay" style="display:none;">
+<div id="createGroupModal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeCreateGroupModal()">
     <div class="modal-content modal-scrollable">
         <div class="modal-header">
             <h3>Create Group</h3>
@@ -323,7 +328,7 @@
 </div>
 
 <!-- GROUP / DM INFO MODAL -->
-<div id="chatInfoModal" class="modal-overlay" style="display:none;">
+<div id="chatInfoModal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeChatInfoModal()">
     <div class="modal-content modal-scrollable">
         <div class="modal-header">
             <h3 id="chatInfoTitle">Info</h3>
@@ -1012,6 +1017,59 @@ function closeMobileChat() {
     document.getElementById("appContainer").classList.remove("mobile-chat-open");
 }
 
+let deckFilter = "all";
+
+function syncRailToActiveRoom() {
+    if (deckFilter !== "all") {
+        setActiveRail(deckFilter);
+    } else if (isGroup) {
+        setActiveRail("groups");
+    } else if (isDM) {
+        setActiveRail("clique");
+    } else {
+        setActiveRail("general");
+    }
+}
+
+function setDeckFilter(tab) {
+    deckFilter = tab || "all";
+    const sidebar = document.getElementById("sidebar");
+    const filterBar = document.getElementById("deckFilterBar");
+    const filterLabel = document.getElementById("deckFilterLabel");
+    const deckScroll = sidebar ? sidebar.querySelector(".deckScroll") : null;
+
+    if (sidebar) sidebar.setAttribute("data-deck-filter", deckFilter);
+    if (filterBar && filterLabel) {
+        if (deckFilter === "all") {
+            filterBar.style.display = "none";
+        } else {
+            filterLabel.innerText = deckFilter === "groups" ? "Groups only" : "Clique & invites";
+            filterBar.style.display = "flex";
+        }
+    }
+    if (deckScroll) {
+        deckScroll.scrollTop = 0;
+        deckScroll.classList.remove("deckSwitching");
+        void deckScroll.offsetWidth;
+        deckScroll.classList.add("deckSwitching");
+    }
+    syncRailToActiveRoom();
+}
+
+function scrollChatToBottom() {
+    const chat = document.getElementById("chat");
+    if (!chat) return;
+    chat.scrollTop = chat.scrollHeight;
+    requestAnimationFrame(() => {
+        chat.scrollTop = chat.scrollHeight;
+        setTimeout(() => {
+            if (chat.scrollHeight - chat.scrollTop > chat.clientHeight + 4) {
+                chat.scrollTop = chat.scrollHeight;
+            }
+        }, 60);
+    });
+}
+
 function switchToGeneral() {
     isDM = false; isGroup = false; dmTarget = ""; groupTargetId = ""; groupTargetName = "";
     currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
@@ -1022,7 +1080,8 @@ function switchToGeneral() {
     document.getElementById("chatInfoBtn").style.display = "none";
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     document.getElementById("generalChannel").classList.add("active");
-    setActiveRail("general");
+    if (deckFilter !== "all") setDeckFilter("all");
+    else syncRailToActiveRoom();
     updateHeaderAvatar("🌐", "");
     updateMuteBtnUI();
     updateContextInspector();
@@ -1042,7 +1101,7 @@ function openDM(target, el) {
     updateDMHeaderStatus();
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     if (el) el.classList.add("active");
-    setActiveRail("clique");
+    syncRailToActiveRoom();
     unreadCounts[target] = 0;
     const badge = document.getElementById("badge-" + target);
     if (badge) badge.style.display = "none";
@@ -1067,7 +1126,7 @@ function openGroup(group, el) {
     updateHeaderAvatar((group.name || "GR").slice(0, 2).toUpperCase(), group.avatar || "");
     document.querySelectorAll(".sidebarItem").forEach(i => i.classList.remove("active"));
     if (el) el.classList.add("active");
-    setActiveRail("groups");
+    syncRailToActiveRoom();
     const key = `group_${groupTargetId}`;
     unreadCounts[key] = 0;
     const badge = document.getElementById("badge-" + key);
@@ -1090,16 +1149,15 @@ function setActiveRail(tab) {
 }
 
 function railSelect(tab) {
-    setActiveRail(tab);
-    closeMobileChat();
     if (tab === "general") {
+        // Go straight to General without toggling mobile chat closed first (avoids scroll/slide race)
         switchToGeneral();
-    } else if (tab === "groups") {
-        const anchor = document.getElementById("groupsSectionAnchor");
-        if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else if (tab === "clique") {
-        const anchor = document.getElementById("cliqueSectionAnchor");
-        if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+    }
+    if (tab === "groups" || tab === "clique") {
+        const nextFilter = deckFilter === tab ? "all" : tab;
+        closeMobileChat();
+        setDeckFilter(nextFilter);
     }
 }
 
@@ -1502,9 +1560,15 @@ function closeLightbox(e) {
 document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
         const box = document.getElementById("imageLightbox");
-        if (box && box.style.display === "flex") box.style.display = "none";
+        if (box && box.style.display === "flex") { box.style.display = "none"; return; }
         const cm = document.getElementById("confirmModal");
-        if (cm && cm.style.display === "flex") closeConfirmModal();
+        if (cm && cm.style.display === "flex") { closeConfirmModal(); return; }
+        const ci = document.getElementById("chatInfoModal");
+        if (ci && ci.style.display === "flex") { closeChatInfoModal(); return; }
+        const cg = document.getElementById("createGroupModal");
+        if (cg && cg.style.display === "flex") { closeCreateGroupModal(); return; }
+        const sm = document.getElementById("settingsModal");
+        if (sm && sm.style.display === "flex") { closeSettingsModal(); return; }
     }
 });
 
@@ -1740,7 +1804,16 @@ socket.on("loadMessages", (messages) => {
         renderMessage(data.name, data.msg, data.name === username, t, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
     });
     renderLoadOlderButton();
-    chat.scrollTop = chat.scrollHeight;
+    scrollChatToBottom();
+    chat.querySelectorAll("img").forEach(img => {
+        if (!img.complete) {
+            img.addEventListener("load", () => {
+                if (chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 360) {
+                    chat.scrollTop = chat.scrollHeight;
+                }
+            }, { once: true });
+        }
+    });
     updateContextInspector();
 });
 
@@ -1760,6 +1833,7 @@ socket.on("message", (data) => {
         insertDateDivider(getDateLabel(data.time || new Date()));
         if (data.name !== username && !mutedChats.has(`group:${data.groupId}`)) playNotificationSound();
         renderMessage(data.name, data.msg, data.name === username, null, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
+        updateContextInspector();
         return;
     }
     const inDM = data.isDM;
