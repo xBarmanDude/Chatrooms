@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <title>Clique</title>
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <link rel="icon" type="image/png" href="/favicon/favicon-96x96.png" sizes="96x96" />
@@ -16,63 +16,86 @@
 </head>
 <body>
 <div class="ambientBg" aria-hidden="true">
-    <div class="ambientGrid"></div>
-    <div class="orb orb1"></div>
-    <div class="orb orb2"></div>
-    <div class="orb orb3"></div>
+    <canvas id="spaceCanvas"></canvas>
+    <div class="horizonPlane"></div>
+    <div class="orbitalRing ringA"></div>
+    <div class="orbitalRing ringB"></div>
+    <div class="scanlineOverlay"></div>
     <div class="ambientNoise"></div>
 </div>
 <div id="appContainer">
-    <!-- ZONE 1: FLOATING SPATIAL COMMAND RAIL (desktop left / mobile bottom dock) -->
+    <!-- FLOATING 3D TOP COMMAND BRIDGE (mobile: bottom floating 3D dock) -->
     <nav id="navRail" aria-label="Primary navigation">
-        <button class="railBrand" type="button" onclick="switchToGeneral()" title="Clique — General">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        </button>
+        <div class="bridgeLeft railDesktopOnly">
+            <button class="railBrand" type="button" onclick="switchToGeneral()" title="Clique — Orbital Core">
+                <span class="holoCube" aria-hidden="true">
+                    <span class="cubeFace fFront"></span>
+                    <span class="cubeFace fBack"></span>
+                    <span class="cubeFace fRight"></span>
+                    <span class="cubeFace fLeft"></span>
+                    <span class="cubeFace fTop"></span>
+                    <span class="cubeFace fBottom"></span>
+                </span>
+            </button>
+            <div class="bridgeWordmark">
+                <span class="bridgeTitle">CLIQUE</span>
+                <span class="liveChip"><span class="liveChipDot"></span>ORBIT // LIVE</span>
+            </div>
+        </div>
 
-        <div class="railDivider"></div>
+        <div class="bridgeCenterTabs">
+            <button id="railGeneralBtn" class="railBtn active" type="button" onclick="railSelect('general')" title="General Channel" aria-label="General">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span class="railLabel">General</span>
+            </button>
 
-        <button id="railGeneralBtn" class="railBtn active" type="button" onclick="railSelect('general')" title="General Channel" aria-label="General">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            <span class="railLabel">General</span>
-        </button>
+            <button id="railGroupsBtn" class="railBtn" type="button" onclick="railSelect('groups')" title="Groups" aria-label="Groups">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span class="railLabel">Groups</span>
+            </button>
 
-        <button id="railGroupsBtn" class="railBtn" type="button" onclick="railSelect('groups')" title="Groups" aria-label="Groups">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span class="railLabel">Groups</span>
-        </button>
+            <button id="railCliqueBtn" class="railBtn" type="button" onclick="railSelect('clique')" title="Your Clique" aria-label="Clique">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <span id="railReqBadge" class="railBadge" style="display:none">0</span>
+                <span class="railLabel">Clique</span>
+            </button>
 
-        <button id="railCliqueBtn" class="railBtn" type="button" onclick="railSelect('clique')" title="Your Clique" aria-label="Clique">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            <span id="railReqBadge" class="railBadge" style="display:none">0</span>
-            <span class="railLabel">Clique</span>
-        </button>
+            <button class="railBtn railAccentBtn" type="button" onclick="openCreateGroupModal()" title="New Group" aria-label="New Group">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span class="railLabel">New</span>
+            </button>
+        </div>
 
-        <button class="railBtn railAccentBtn" type="button" onclick="openCreateGroupModal()" title="New Group" aria-label="New Group">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span class="railLabel">New</span>
-        </button>
+        <div class="bridgeRight">
+            <button id="railDeckBtn" class="railBtn railUtilBtn railDesktopOnly" type="button" onclick="toggleDeck()" title="Toggle Navigation Deck" aria-label="Toggle Deck">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                <span class="utilLbl">Deck</span>
+            </button>
 
-        <div class="railSpacer"></div>
+            <button id="railInspectorBtn" class="railBtn railUtilBtn railDesktopOnly" type="button" onclick="toggleInspector()" title="Toggle Telemetry HUD" aria-label="Toggle HUD">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                <span class="utilLbl">HUD</span>
+            </button>
 
-        <button id="railInspectorBtn" class="railBtn railDesktopOnly" type="button" onclick="toggleInspector()" title="Toggle Room Inspector" aria-label="Toggle Inspector">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
-        </button>
+            <button id="railAvatarBtn" class="railAvatarBtn" type="button" onclick="openSettingsModal()" title="Account Settings" aria-label="Settings">
+                <span id="railAvatarInner">ME</span>
+            </button>
 
-        <button id="railAvatarBtn" class="railAvatarBtn" type="button" onclick="openSettingsModal()" title="Account Settings" aria-label="Settings">
-            <span id="railAvatarInner">ME</span>
-        </button>
-
-        <button class="railBtn railLogoutBtn railDesktopOnly" type="button" onclick="window.location.href='/logout'" title="Logout" aria-label="Logout">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-        </button>
+            <button class="railBtn railLogoutBtn railDesktopOnly" type="button" onclick="window.location.href='/logout'" title="Logout" aria-label="Logout">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+        </div>
     </nav>
 
-    <!-- ZONE 2: FLOATING CONVERSATION DECK -->
+    <!-- 3D PERSPECTIVE CONCAVE COCKPIT STAGE -->
+    <div id="orbitalStage">
+    <!-- ANGLED LEFT HOLOGRAPHIC CONVERSATION DECK -->
     <div id="sidebar">
         <div id="sidebarTop">
             <div id="sidebarHeader">
-                <span>Clique</span>
-                <span class="liveChip"><span class="liveChipDot"></span>LIVE</span>
+                <span class="deckTitleText">COMM // DECK</span>
+                <span class="liveChip mobileLiveOnly"><span class="liveChipDot"></span>LIVE</span>
+                <span class="coordTag desktopCoordOnly">SEC-01</span>
             </div>
         </div>
 
@@ -252,7 +275,8 @@
             </div>
         </div>
     </aside>
-</div>
+    </div><!-- /#orbitalStage -->
+</div><!-- /#appContainer -->
 
 <div id="callPopup">
     <div id="callPopupInner">
@@ -1278,6 +1302,12 @@ function railSelect(tab) {
         closeMobileChat();
         setDeckFilter(nextFilter);
     }
+}
+
+function toggleDeck() {
+    document.getElementById("appContainer").classList.toggle("deck-hidden");
+    const btn = document.getElementById("railDeckBtn");
+    if (btn) btn.classList.toggle("active");
 }
 
 function toggleInspector() {
@@ -3944,6 +3974,156 @@ socket.on("userTyping", (data) => {
         }, 2000);
     }
 });
+
+// ── ORBITAL 3D PARALLAX, STARFIELD CANVAS & MAGNETIC TILT ENGINE ──
+(function initOrbital3DEngine() {
+    const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isTouch = window.matchMedia && window.matchMedia("(hover: none)").matches;
+    const root = document.documentElement;
+
+    // 1. Procedural 3D Z-Depth Starfield & Constellation Field on <canvas>
+    const canvas = document.getElementById("spaceCanvas");
+    if (canvas && !prefersReduced) {
+        const ctx = canvas.getContext("2d");
+        let w = 0, h = 0, dpr = 1;
+        let pointerX = 0, pointerY = 0;
+        let smoothX = 0, smoothY = 0;
+        let rafId = null;
+
+        const STAR_COUNT = window.innerWidth <= 768 ? 55 : 130;
+        const stars = Array.from({ length: STAR_COUNT }, () => ({
+            x: (Math.random() - 0.5) * 2000,
+            y: (Math.random() - 0.5) * 1400,
+            z: Math.random() * 1400 + 80,
+            size: Math.random() * 1.6 + 0.5,
+            hue: Math.random() > 0.78 ? "#ff9d00" : (Math.random() > 0.4 ? "#00f0ff" : "#cbd5e1")
+        }));
+
+        function resizeCanvas() {
+            dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+            w = window.innerWidth;
+            h = window.innerHeight;
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resizeCanvas();
+        window.addEventListener("resize", resizeCanvas, { passive: true });
+
+        function renderFrame() {
+            if (document.hidden) { rafId = null; return; }
+            smoothX += (pointerX - smoothX) * 0.05;
+            smoothY += (pointerY - smoothY) * 0.05;
+
+            ctx.clearRect(0, 0, w, h);
+
+            const cx = w * 0.5 + smoothX * 68;
+            const cy = h * 0.46 + smoothY * 44;
+            const fov = 560;
+            const speed = window.innerWidth <= 768 ? 0.55 : 1.05;
+
+            for (let i = 0; i < stars.length; i++) {
+                const s = stars[i];
+                s.z -= speed;
+                if (s.z <= 24) {
+                    s.x = (Math.random() - 0.5) * 2000;
+                    s.y = (Math.random() - 0.5) * 1400;
+                    s.z = 1480;
+                }
+                const scale = fov / s.z;
+                const sx = cx + s.x * scale;
+                const sy = cy + s.y * scale;
+                if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+
+                const alpha = Math.min(0.92, Math.max(0.08, (1 - s.z / 1480) * 1.1));
+                const r = Math.min(3.1, s.size * scale * 1.25);
+
+                // Subtle warp streak for close particles
+                if (scale > 0.72) {
+                    const prevScale = fov / (s.z + 18);
+                    ctx.beginPath();
+                    ctx.moveTo(cx + s.x * prevScale, cy + s.y * prevScale);
+                    ctx.lineTo(sx, sy);
+                    ctx.strokeStyle = s.hue;
+                    ctx.globalAlpha = alpha * 0.32;
+                    ctx.lineWidth = r * 0.7;
+                    ctx.stroke();
+                }
+
+                ctx.beginPath();
+                ctx.arc(sx, sy, r, 0, Math.PI * 2);
+                ctx.fillStyle = s.hue;
+                ctx.globalAlpha = alpha;
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+            rafId = requestAnimationFrame(renderFrame);
+        }
+
+        function startLoop() {
+            if (!rafId && !document.hidden) rafId = requestAnimationFrame(renderFrame);
+        }
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden && rafId) { cancelAnimationFrame(rafId); rafId = null; }
+            else startLoop();
+        });
+        startLoop();
+
+        if (!isTouch) {
+            window.addEventListener("mousemove", (e) => {
+                pointerX = (e.clientX / window.innerWidth) * 2 - 1;
+                pointerY = (e.clientY / window.innerHeight) * 2 - 1;
+                root.style.setProperty("--px", pointerX.toFixed(3));
+                root.style.setProperty("--py", pointerY.toFixed(3));
+            }, { passive: true });
+        } else if (window.DeviceOrientationEvent) {
+            // Subtle mobile gyro parallax (only works where granted passively)
+            window.addEventListener("deviceorientation", (e) => {
+                if (e.gamma == null || e.beta == null) return;
+                pointerX = Math.max(-1, Math.min(1, e.gamma / 28));
+                pointerY = Math.max(-1, Math.min(1, (e.beta - 35) / 28));
+                root.style.setProperty("--px", pointerX.toFixed(3));
+                root.style.setProperty("--py", pointerY.toFixed(3));
+            }, { passive: true });
+        }
+    }
+
+    // 2. Magnetic 3D Tilt & Specular Sheen on interactive cards (desktop pointer only)
+    if (!isTouch && !prefersReduced) {
+        const TILT_SELECTOR = ".sidebarItem, .statCard, .inspActionBtn, .requestCard";
+        let activeCard = null;
+
+        document.addEventListener("mousemove", (e) => {
+            const card = e.target.closest ? e.target.closest(TILT_SELECTOR) : null;
+            if (activeCard && activeCard !== card) {
+                activeCard.style.removeProperty("--tilt-x");
+                activeCard.style.removeProperty("--tilt-y");
+                activeCard.classList.remove("tilting");
+                activeCard = null;
+            }
+            if (!card) return;
+            activeCard = card;
+            const rect = card.getBoundingClientRect();
+            const nx = (e.clientX - rect.left) / rect.width;
+            const ny = (e.clientY - rect.top) / rect.height;
+            const rotY = (nx - 0.5) * 9;
+            const rotX = (0.5 - ny) * 8;
+            card.style.setProperty("--mx", `${(nx * 100).toFixed(1)}%`);
+            card.style.setProperty("--my", `${(ny * 100).toFixed(1)}%`);
+            card.style.setProperty("--tilt-x", `${rotX.toFixed(2)}deg`);
+            card.style.setProperty("--tilt-y", `${rotY.toFixed(2)}deg`);
+            card.classList.add("tilting");
+        }, { passive: true });
+
+        document.addEventListener("mouseleave", () => {
+            if (!activeCard) return;
+            activeCard.style.removeProperty("--tilt-x");
+            activeCard.style.removeProperty("--tilt-y");
+            activeCard.classList.remove("tilting");
+            activeCard = null;
+        });
+    }
+})();
 </script>
 </body>
 </html>
