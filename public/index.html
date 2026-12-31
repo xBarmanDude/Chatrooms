@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="style.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <link rel="icon" type="image/png" href="/favicon/favicon-96x96.png" sizes="96x96" />
     <link rel="icon" type="image/svg+xml" href="/favicon/favicon.svg" />
     <link rel="shortcut icon" href="/favicon/favicon.ico" />
@@ -341,15 +342,129 @@
     </div>
 </div>
 
-<!-- IMAGE LIGHTBOX -->
+<!-- IMAGE LIGHTBOX WITH ZOOM & PAN -->
 <div id="imageLightbox" class="lightbox-overlay" style="display:none;" onclick="closeLightbox(event)">
-    <div class="lightbox-toolbar">
-        <a id="lightboxDownload" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer" download title="Open / Download">
+    <div class="lightbox-toolbar" onclick="event.stopPropagation()">
+        <button type="button" class="lightbox-btn" onclick="adjustLightboxZoom(-0.5)" title="Zoom out (-)" aria-label="Zoom out">
+            <i class="fas fa-search-minus"></i>
+        </button>
+        <button type="button" id="lightboxZoomLabel" class="lightbox-btn lightbox-zoom-pill" onclick="resetLightboxZoom()" title="Reset zoom (0)">100%</button>
+        <button type="button" class="lightbox-btn" onclick="adjustLightboxZoom(0.5)" title="Zoom in (+)" aria-label="Zoom in">
+            <i class="fas fa-search-plus"></i>
+        </button>
+        <a id="lightboxDownload" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer" download title="Open / Download" aria-label="Download image">
             <i class="fas fa-download"></i>
         </a>
-        <button type="button" class="lightbox-btn" onclick="closeLightbox()" title="Close">&times;</button>
+        <button type="button" class="lightbox-btn" onclick="closeLightbox()" title="Close (Esc)" aria-label="Close">&times;</button>
     </div>
-    <img id="lightboxImg" src="" alt="Preview">
+    <div id="lightboxStage" class="lightbox-stage">
+        <img id="lightboxImg" src="" alt="Preview" draggable="false">
+    </div>
+    <div id="lightboxHint" class="lightbox-hint">Scroll or pinch to zoom · Double-click to zoom</div>
+</div>
+
+<!-- BUILT-IN VIDEO / MEDIA PLAYER MODAL -->
+<div id="mediaPlayerModal" class="media-modal-overlay" style="display:none;" onclick="if(event.target===this) closeMediaPlayer()">
+    <div id="mediaPlayerShell" class="media-player-shell">
+        <div class="media-player-top">
+            <div class="media-player-title-wrap">
+                <i class="fas fa-film"></i>
+                <span id="mediaPlayerTitle">Video</span>
+            </div>
+            <div class="media-top-actions">
+                <a id="mediaPlayerDownload" class="lightbox-btn media-icon-btn" href="#" target="_blank" rel="noopener noreferrer" download title="Download">
+                    <i class="fas fa-download"></i>
+                </a>
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="closeMediaPlayer()" title="Close (Esc)" aria-label="Close">&times;</button>
+            </div>
+        </div>
+        <div id="mediaStage" class="media-stage">
+            <video id="mediaPlayerVideo" playsinline preload="metadata"></video>
+            <button type="button" id="mediaCenterPlay" class="media-center-play" aria-label="Play or pause">
+                <i class="fas fa-play"></i>
+            </button>
+            <div id="mediaLoadingSpinner" class="media-loading-spinner" style="display:none"></div>
+        </div>
+        <div id="mediaControlsBar" class="media-controls-bar">
+            <div class="media-progress-wrap" id="mediaProgressWrap">
+                <div class="media-buffered-bar" id="mediaBufferedBar"></div>
+                <div class="media-played-bar" id="mediaPlayedBar"></div>
+                <input id="mediaSeekInput" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek video">
+            </div>
+            <div class="media-controls-row">
+                <div class="media-controls-left">
+                    <button type="button" id="mediaPlayBtn" class="media-ctrl-btn primary" onclick="toggleMediaPlay()" title="Play / Pause (Space)">
+                        <i class="fas fa-play"></i>
+                    </button>
+                    <button type="button" class="media-ctrl-btn" onclick="seekMediaBy(-10)" title="Back 10s (←)">
+                        <i class="fas fa-undo"></i><span class="skip-lbl">10</span>
+                    </button>
+                    <button type="button" class="media-ctrl-btn" onclick="seekMediaBy(10)" title="Forward 10s (→)">
+                        <i class="fas fa-redo"></i><span class="skip-lbl">10</span>
+                    </button>
+                    <span class="media-time-readout"><span id="mediaCurrentTime">0:00</span> / <span id="mediaDuration">0:00</span></span>
+                </div>
+                <div class="media-controls-right">
+                    <div class="media-volume-group">
+                        <button type="button" id="mediaMuteBtn" class="media-ctrl-btn" onclick="toggleMediaMute()" title="Mute / Unmute">
+                            <i class="fas fa-volume-up"></i>
+                        </button>
+                        <input id="mediaVolumeSlider" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+                    </div>
+                    <button type="button" id="mediaSpeedBtn" class="media-ctrl-btn media-speed-btn" onclick="cycleMediaSpeed()" title="Playback speed">1x</button>
+                    <button type="button" id="mediaPipBtn" class="media-ctrl-btn" onclick="toggleMediaPiP()" title="Picture in Picture">
+                        <i class="fas fa-external-link-square-alt"></i>
+                    </button>
+                    <button type="button" id="mediaFullscreenBtn" class="media-ctrl-btn" onclick="toggleMediaFullscreen()" title="Fullscreen">
+                        <i class="fas fa-expand"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- BUILT-IN PDF VIEWER MODAL -->
+<div id="pdfViewerModal" class="pdf-modal-overlay" style="display:none;" onclick="if(event.target===this) closePdfViewer()">
+    <div class="pdf-viewer-shell">
+        <div class="pdf-toolbar">
+            <div class="pdf-title-wrap">
+                <span class="pdf-badge">PDF</span>
+                <span id="pdfViewerTitle">Document.pdf</span>
+            </div>
+            <div class="pdf-controls-group">
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="changePdfPage(-1)" title="Previous page" aria-label="Previous page">
+                    <i class="fas fa-chevron-left"></i>
+                </button>
+                <span id="pdfPageIndicator" class="pdf-page-pill">– / –</span>
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="changePdfPage(1)" title="Next page" aria-label="Next page">
+                    <i class="fas fa-chevron-right"></i>
+                </button>
+                <span class="pdf-toolbar-sep"></span>
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="adjustPdfZoom(-0.2)" title="Zoom out" aria-label="Zoom out">
+                    <i class="fas fa-search-minus"></i>
+                </button>
+                <button type="button" id="pdfZoomLabel" class="lightbox-btn lightbox-zoom-pill media-icon-btn" onclick="resetPdfZoom()" title="Fit width">100%</button>
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="adjustPdfZoom(0.2)" title="Zoom in" aria-label="Zoom in">
+                    <i class="fas fa-search-plus"></i>
+                </button>
+            </div>
+            <div class="pdf-right-actions">
+                <a id="pdfExternalLink" class="lightbox-btn media-icon-btn" href="#" target="_blank" rel="noopener noreferrer" title="Open in new tab">
+                    <i class="fas fa-external-link-alt"></i>
+                </a>
+                <a id="pdfDownloadLink" class="lightbox-btn media-icon-btn" href="#" target="_blank" rel="noopener noreferrer" download title="Download PDF">
+                    <i class="fas fa-download"></i>
+                </a>
+                <button type="button" class="lightbox-btn media-icon-btn" onclick="closePdfViewer()" title="Close (Esc)" aria-label="Close">&times;</button>
+            </div>
+        </div>
+        <div id="pdfViewerBody" class="pdf-viewer-body">
+            <div id="pdfStatusMsg" class="pdf-status-msg" style="display:none"></div>
+            <div id="pdfPagesContainer" class="pdf-pages-container"></div>
+            <iframe id="pdfFallbackFrame" class="pdf-fallback-frame" style="display:none" title="PDF Preview"></iframe>
+        </div>
+    </div>
 </div>
 
 <!-- IN-APP CONFIRM MODAL -->
@@ -1601,24 +1716,649 @@ function removeFromClique(target) {
     });
 }
 
-// ── LIGHTBOX ──
+// ── LIGHTBOX WITH ZOOM, PAN, WHEEL & PINCH ──
+const lbState = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, startTx: 0, startTy: 0, didMove: false, pinchDist: 0, pinchScale: 1, lastTap: 0 };
+
+function applyLightboxTransform(smooth = false) {
+    const img = document.getElementById("lightboxImg");
+    const lbl = document.getElementById("lightboxZoomLabel");
+    if (!img) return;
+    img.style.transition = smooth ? "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+    img.style.transform = `translate3d(${lbState.tx}px, ${lbState.ty}px, 0) scale(${lbState.scale})`;
+    img.style.cursor = lbState.scale > 1 ? (lbState.dragging ? "grabbing" : "grab") : "zoom-in";
+    if (lbl) lbl.innerText = `${Math.round(lbState.scale * 100)}%`;
+    const hint = document.getElementById("lightboxHint");
+    if (hint && lbState.scale > 1.01) hint.classList.add("hidden");
+}
+
+function clampLightboxPan() {
+    const stage = document.getElementById("lightboxStage");
+    const img = document.getElementById("lightboxImg");
+    if (!stage || !img || lbState.scale <= 1) { lbState.tx = 0; lbState.ty = 0; return; }
+    const maxX = Math.max(0, (img.offsetWidth * lbState.scale - stage.clientWidth) / 2 + 40);
+    const maxY = Math.max(0, (img.offsetHeight * lbState.scale - stage.clientHeight) / 2 + 40);
+    lbState.tx = Math.min(maxX, Math.max(-maxX, lbState.tx));
+    lbState.ty = Math.min(maxY, Math.max(-maxY, lbState.ty));
+}
+
+function setLightboxZoom(nextScale, smooth = true) {
+    lbState.scale = Math.min(4, Math.max(1, Number(nextScale.toFixed(2))));
+    if (lbState.scale <= 1) { lbState.tx = 0; lbState.ty = 0; }
+    else clampLightboxPan();
+    applyLightboxTransform(smooth);
+}
+
+function adjustLightboxZoom(delta) {
+    setLightboxZoom(lbState.scale + delta, true);
+}
+
+function resetLightboxZoom() {
+    lbState.scale = 1; lbState.tx = 0; lbState.ty = 0;
+    applyLightboxTransform(true);
+}
+
 function openLightbox(src) {
     const box = document.getElementById("imageLightbox");
-    document.getElementById("lightboxImg").src = src;
+    const img = document.getElementById("lightboxImg");
+    const hint = document.getElementById("lightboxHint");
+    img.src = src;
     document.getElementById("lightboxDownload").href = src;
+    lbState.scale = 1; lbState.tx = 0; lbState.ty = 0; lbState.dragging = false; lbState.didMove = false;
+    if (hint) hint.classList.remove("hidden");
+    applyLightboxTransform(false);
     box.style.display = "flex";
 }
 
 function closeLightbox(e) {
+    if (e && lbState.didMove) { lbState.didMove = false; return; }
     if (e && e.target && e.target.id === "lightboxImg") return;
-    if (e && e.target && e.target.closest("#lightboxDownload")) return;
+    if (e && e.target && e.target.closest(".lightbox-toolbar")) return;
     document.getElementById("imageLightbox").style.display = "none";
+    resetLightboxZoom();
 }
 
+(function initLightboxInteractions() {
+    const stage = document.getElementById("lightboxStage");
+    const img = document.getElementById("lightboxImg");
+    if (!stage || !img) return;
+
+    stage.addEventListener("wheel", (e) => {
+        if (document.getElementById("imageLightbox").style.display !== "flex") return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.18 : 0.85;
+        setLightboxZoom(lbState.scale * factor, false);
+    }, { passive: false });
+
+    img.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        if (lbState.scale > 1.05) resetLightboxZoom();
+        else setLightboxZoom(2.2, true);
+    });
+
+    stage.addEventListener("mousedown", (e) => {
+        if (lbState.scale <= 1 || e.button !== 0) return;
+        lbState.dragging = true; lbState.didMove = false;
+        lbState.startX = e.clientX; lbState.startY = e.clientY;
+        lbState.startTx = lbState.tx; lbState.startTy = lbState.ty;
+        applyLightboxTransform(false);
+    });
+
+    window.addEventListener("mousemove", (e) => {
+        if (!lbState.dragging) return;
+        const dx = e.clientX - lbState.startX;
+        const dy = e.clientY - lbState.startY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) lbState.didMove = true;
+        lbState.tx = lbState.startTx + dx;
+        lbState.ty = lbState.startTy + dy;
+        clampLightboxPan();
+        applyLightboxTransform(false);
+    });
+
+    window.addEventListener("mouseup", () => {
+        if (!lbState.dragging) return;
+        lbState.dragging = false;
+        applyLightboxTransform(false);
+    });
+
+    const getTouchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+
+    stage.addEventListener("touchstart", (e) => {
+        if (e.touches.length === 2) {
+            lbState.pinchDist = getTouchDist(e.touches);
+            lbState.pinchScale = lbState.scale;
+            lbState.dragging = false;
+        } else if (e.touches.length === 1) {
+            const now = Date.now();
+            if (now - lbState.lastTap < 280) {
+                if (lbState.scale > 1.05) resetLightboxZoom();
+                else setLightboxZoom(2.2, true);
+                lbState.lastTap = 0;
+                return;
+            }
+            lbState.lastTap = now;
+            if (lbState.scale > 1) {
+                lbState.dragging = true; lbState.didMove = false;
+                lbState.startX = e.touches[0].clientX; lbState.startY = e.touches[0].clientY;
+                lbState.startTx = lbState.tx; lbState.startTy = lbState.ty;
+            }
+        }
+    }, { passive: true });
+
+    stage.addEventListener("touchmove", (e) => {
+        if (e.touches.length === 2 && lbState.pinchDist > 0) {
+            e.preventDefault();
+            const ratio = getTouchDist(e.touches) / lbState.pinchDist;
+            setLightboxZoom(lbState.pinchScale * ratio, false);
+        } else if (e.touches.length === 1 && lbState.dragging) {
+            e.preventDefault();
+            const dx = e.touches[0].clientX - lbState.startX;
+            const dy = e.touches[0].clientY - lbState.startY;
+            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) lbState.didMove = true;
+            lbState.tx = lbState.startTx + dx;
+            lbState.ty = lbState.startTy + dy;
+            clampLightboxPan();
+            applyLightboxTransform(false);
+        }
+    }, { passive: false });
+
+    stage.addEventListener("touchend", () => {
+        lbState.dragging = false;
+        lbState.pinchDist = 0;
+        applyLightboxTransform(false);
+    });
+})();
+
+// ── BUILT-IN MEDIA PLAYER (VIDEO MODAL + INLINE AUDIO/VOICE) ──
+const MEDIA_SPEEDS = [0.5, 1, 1.25, 1.5, 2];
+const AUDIO_SPEEDS = [1, 1.25, 1.5, 2];
+let mediaSpeedIdx = 1;
+let mediaHideControlsTimer = null;
+let activeInlineAudio = null;
+
+function formatMediaTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const total = Math.floor(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function pauseAllInlineAudio(except = null) {
+    document.querySelectorAll(".cliqueAudioPlayer audio").forEach(a => {
+        if (a !== except && !a.paused) a.pause();
+    });
+}
+
+function openMediaPlayer(url, title = "Video") {
+    pauseAllInlineAudio();
+    const modal = document.getElementById("mediaPlayerModal");
+    const video = document.getElementById("mediaPlayerVideo");
+    const dl = document.getElementById("mediaPlayerDownload");
+    const titleEl = document.getElementById("mediaPlayerTitle");
+    const playedBar = document.getElementById("mediaPlayedBar");
+    const bufferedBar = document.getElementById("mediaBufferedBar");
+    const seek = document.getElementById("mediaSeekInput");
+    const cur = document.getElementById("mediaCurrentTime");
+    const dur = document.getElementById("mediaDuration");
+
+    titleEl.innerText = title || "Video";
+    dl.href = url;
+    playedBar.style.width = "0%";
+    bufferedBar.style.width = "0%";
+    seek.value = "0";
+    cur.innerText = "0:00";
+    dur.innerText = "0:00";
+    mediaSpeedIdx = 1;
+    document.getElementById("mediaSpeedBtn").innerText = "1x";
+    video.playbackRate = 1;
+    video.src = url;
+    modal.style.display = "flex";
+    showMediaControlsTemp();
+    video.play().catch(() => {});
+}
+
+function closeMediaPlayer() {
+    const modal = document.getElementById("mediaPlayerModal");
+    const video = document.getElementById("mediaPlayerVideo");
+    clearTimeout(mediaHideControlsTimer);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    modal.style.display = "none";
+}
+
+function toggleMediaPlay() {
+    const video = document.getElementById("mediaPlayerVideo");
+    if (!video || !video.src) return;
+    if (video.paused || video.ended) video.play().catch(() => {});
+    else video.pause();
+    showMediaControlsTemp();
+}
+
+function seekMediaBy(delta) {
+    const video = document.getElementById("mediaPlayerVideo");
+    if (!video || !Number.isFinite(video.duration)) return;
+    video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + delta));
+    showMediaControlsTemp();
+}
+
+function toggleMediaMute() {
+    const video = document.getElementById("mediaPlayerVideo");
+    const vol = document.getElementById("mediaVolumeSlider");
+    if (!video) return;
+    video.muted = !video.muted;
+    vol.value = video.muted ? "0" : String(video.volume || 1);
+    updateMediaMuteIcon();
+}
+
+function updateMediaMuteIcon() {
+    const video = document.getElementById("mediaPlayerVideo");
+    const btn = document.getElementById("mediaMuteBtn");
+    if (!video || !btn) return;
+    if (video.muted || video.volume === 0) btn.innerHTML = '<i class="fas fa-volume-mute"></i>';
+    else if (video.volume < 0.5) btn.innerHTML = '<i class="fas fa-volume-down"></i>';
+    else btn.innerHTML = '<i class="fas fa-volume-up"></i>';
+}
+
+function cycleMediaSpeed() {
+    const video = document.getElementById("mediaPlayerVideo");
+    const btn = document.getElementById("mediaSpeedBtn");
+    mediaSpeedIdx = (mediaSpeedIdx + 1) % MEDIA_SPEEDS.length;
+    const rate = MEDIA_SPEEDS[mediaSpeedIdx];
+    video.playbackRate = rate;
+    btn.innerText = `${rate}x`;
+    showMediaControlsTemp();
+}
+
+async function toggleMediaPiP() {
+    const video = document.getElementById("mediaPlayerVideo");
+    if (!document.pictureInPictureEnabled || !video) {
+        showToast("Picture-in-Picture not supported in this browser");
+        return;
+    }
+    try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await video.requestPictureInPicture();
+    } catch (e) {
+        showToast("Could not enter Picture-in-Picture");
+    }
+}
+
+function toggleMediaFullscreen() {
+    const shell = document.getElementById("mediaPlayerShell");
+    const video = document.getElementById("mediaPlayerVideo");
+    if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+    } else if (shell.requestFullscreen) {
+        shell.requestFullscreen().catch(() => {
+            if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+        });
+    } else if (video.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+    }
+}
+
+function showMediaControlsTemp() {
+    const shell = document.getElementById("mediaPlayerShell");
+    const video = document.getElementById("mediaPlayerVideo");
+    if (!shell) return;
+    shell.classList.remove("controls-hidden");
+    clearTimeout(mediaHideControlsTimer);
+    if (video && !video.paused && !video.ended) {
+        mediaHideControlsTimer = setTimeout(() => {
+            shell.classList.add("controls-hidden");
+        }, 2800);
+    }
+}
+
+(function initMediaPlayerBindings() {
+    const video = document.getElementById("mediaPlayerVideo");
+    const seek = document.getElementById("mediaSeekInput");
+    const playedBar = document.getElementById("mediaPlayedBar");
+    const bufferedBar = document.getElementById("mediaBufferedBar");
+    const cur = document.getElementById("mediaCurrentTime");
+    const dur = document.getElementById("mediaDuration");
+    const playBtn = document.getElementById("mediaPlayBtn");
+    const centerPlay = document.getElementById("mediaCenterPlay");
+    const spinner = document.getElementById("mediaLoadingSpinner");
+    const volSlider = document.getElementById("mediaVolumeSlider");
+    const stage = document.getElementById("mediaStage");
+    const shell = document.getElementById("mediaPlayerShell");
+    const fsBtn = document.getElementById("mediaFullscreenBtn");
+    if (!video) return;
+
+    const syncPlayUI = () => {
+        const paused = video.paused || video.ended;
+        playBtn.innerHTML = paused ? '<i class="fas fa-play"></i>' : '<i class="fas fa-pause"></i>';
+        centerPlay.innerHTML = paused ? '<i class="fas fa-play"></i>' : '<i class="fas fa-pause"></i>';
+        centerPlay.classList.toggle("visible", paused);
+        if (paused) { clearTimeout(mediaHideControlsTimer); shell.classList.remove("controls-hidden"); }
+    };
+
+    video.addEventListener("play", () => { syncPlayUI(); showMediaControlsTemp(); });
+    video.addEventListener("pause", syncPlayUI);
+    video.addEventListener("ended", syncPlayUI);
+    video.addEventListener("waiting", () => { spinner.style.display = "block"; });
+    video.addEventListener("playing", () => { spinner.style.display = "none"; });
+    video.addEventListener("canplay", () => { spinner.style.display = "none"; });
+    video.addEventListener("loadedmetadata", () => { dur.innerText = formatMediaTime(video.duration); });
+    video.addEventListener("timeupdate", () => {
+        cur.innerText = formatMediaTime(video.currentTime);
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+            const pct = (video.currentTime / video.duration) * 100;
+            playedBar.style.width = `${pct}%`;
+            seek.value = String(Math.round((video.currentTime / video.duration) * 1000));
+        }
+    });
+    video.addEventListener("progress", () => {
+        if (Number.isFinite(video.duration) && video.duration > 0 && video.buffered.length > 0) {
+            const end = video.buffered.end(video.buffered.length - 1);
+            bufferedBar.style.width = `${Math.min(100, (end / video.duration) * 100)}%`;
+        }
+    });
+    video.addEventListener("error", () => {
+        spinner.style.display = "none";
+        showToast("Could not play video — try downloading");
+    });
+
+    seek.addEventListener("input", () => {
+        if (!Number.isFinite(video.duration)) return;
+        const pct = Number(seek.value) / 1000;
+        playedBar.style.width = `${pct * 100}%`;
+        video.currentTime = pct * video.duration;
+        cur.innerText = formatMediaTime(video.currentTime);
+        showMediaControlsTemp();
+    });
+
+    volSlider.addEventListener("input", () => {
+        video.volume = Number(volSlider.value);
+        video.muted = video.volume === 0;
+        updateMediaMuteIcon();
+        showMediaControlsTemp();
+    });
+
+    stage.addEventListener("click", () => toggleMediaPlay());
+    shell.addEventListener("mousemove", showMediaControlsTemp);
+    document.addEventListener("fullscreenchange", () => {
+        const isFs = Boolean(document.fullscreenElement);
+        fsBtn.innerHTML = isFs ? '<i class="fas fa-compress"></i>' : '<i class="fas fa-expand"></i>';
+    });
+})();
+
+// Inline custom audio / voice note handlers (delegated safely)
+function toggleInlineAudio(btn) {
+    const card = btn.closest(".cliqueAudioPlayer");
+    if (!card) return;
+    const audio = card.querySelector("audio");
+    if (!audio) return;
+    if (audio.paused || audio.ended) {
+        pauseAllInlineAudio(audio);
+        audio.play().catch(() => showToast("Could not play audio"));
+    } else {
+        audio.pause();
+    }
+}
+
+function seekInlineAudio(input) {
+    const card = input.closest(".cliqueAudioPlayer");
+    const audio = card?.querySelector("audio");
+    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    const pct = Number(input.value) / 1000;
+    audio.currentTime = pct * audio.duration;
+    const fill = card.querySelector(".audioPlayedFill");
+    if (fill) fill.style.width = `${pct * 100}%`;
+}
+
+function cycleInlineAudioSpeed(btn) {
+    const card = btn.closest(".cliqueAudioPlayer");
+    const audio = card?.querySelector("audio");
+    if (!audio) return;
+    const idx = AUDIO_SPEEDS.indexOf(audio.playbackRate);
+    const next = AUDIO_SPEEDS[(idx + 1) % AUDIO_SPEEDS.length];
+    audio.playbackRate = next;
+    btn.innerText = `${next}x`;
+}
+
+function wireInlineAudioCard(card) {
+    if (!card || card.dataset.wired) return;
+    card.dataset.wired = "1";
+    const audio = card.querySelector("audio");
+    const playBtn = card.querySelector(".audioPlayBtn");
+    const fill = card.querySelector(".audioPlayedFill");
+    const seek = card.querySelector(".audioSeekInput");
+    const timeEl = card.querySelector(".audioTimeText");
+    if (!audio) return;
+
+    const updateDur = () => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            timeEl.innerText = `${formatMediaTime(audio.currentTime)} / ${formatMediaTime(audio.duration)}`;
+        }
+    };
+
+    // Handle WebM MediaRecorder files that initially report Infinity duration
+    audio.addEventListener("loadedmetadata", () => {
+        if (audio.duration === Infinity) {
+            audio.currentTime = 1e101;
+            audio.addEventListener("timeupdate", function fixDur() {
+                audio.removeEventListener("timeupdate", fixDur);
+                audio.currentTime = 0;
+                updateDur();
+            }, { once: true });
+        } else {
+            updateDur();
+        }
+    });
+    audio.addEventListener("durationchange", updateDur);
+    audio.addEventListener("play", () => {
+        playBtn.innerHTML = '<i class="fas fa-pause"></i>';
+        playBtn.setAttribute("aria-label", "Pause audio");
+        card.classList.add("playing");
+        activeInlineAudio = audio;
+    });
+    audio.addEventListener("pause", () => {
+        playBtn.innerHTML = '<i class="fas fa-play"></i>';
+        playBtn.setAttribute("aria-label", "Play audio");
+        card.classList.remove("playing");
+    });
+    audio.addEventListener("ended", () => {
+        playBtn.innerHTML = '<i class="fas fa-play"></i>';
+        playBtn.setAttribute("aria-label", "Play audio");
+        card.classList.remove("playing");
+        if (fill) fill.style.width = "0%";
+        if (seek) seek.value = "0";
+        updateDur();
+    });
+    audio.addEventListener("timeupdate", () => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            const pct = (audio.currentTime / audio.duration) * 100;
+            if (fill) fill.style.width = `${pct}%`;
+            if (seek) seek.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+            timeEl.innerText = `${formatMediaTime(audio.currentTime)} / ${formatMediaTime(audio.duration)}`;
+        } else {
+            timeEl.innerText = formatMediaTime(audio.currentTime);
+        }
+    });
+}
+
+// ── BUILT-IN PDF VIEWER (PDF.JS CANVAS + IFRAME FALLBACK) ──
+const pdfState = { doc: null, url: "", pageCount: 0, currentPage: 1, scale: 1, renderToken: 0 };
+
+function setPdfStatus(msg, show = true) {
+    const el = document.getElementById("pdfStatusMsg");
+    if (!el) return;
+    el.innerHTML = msg;
+    el.style.display = show ? "flex" : "none";
+}
+
+function updatePdfToolbar() {
+    document.getElementById("pdfPageIndicator").innerText = pdfState.pageCount > 0 ? `${pdfState.currentPage} / ${pdfState.pageCount}` : "– / –";
+    document.getElementById("pdfZoomLabel").innerText = `${Math.round(pdfState.scale * 100)}%`;
+}
+
+async function openPdfViewer(url, fileName = "Document.pdf") {
+    const modal = document.getElementById("pdfViewerModal");
+    const container = document.getElementById("pdfPagesContainer");
+    const fallback = document.getElementById("pdfFallbackFrame");
+
+    pdfState.renderToken++;
+    const token = pdfState.renderToken;
+    pdfState.url = url;
+    pdfState.doc = null;
+    pdfState.pageCount = 0;
+    pdfState.currentPage = 1;
+    pdfState.scale = 1;
+
+    document.getElementById("pdfViewerTitle").innerText = fileName || "Document.pdf";
+    document.getElementById("pdfExternalLink").href = url;
+    document.getElementById("pdfDownloadLink").href = url;
+    container.innerHTML = "";
+    container.style.display = "block";
+    fallback.style.display = "none";
+    fallback.src = "about:blank";
+    updatePdfToolbar();
+    setPdfStatus('<div class="pdf-spinner"></div><span>Loading PDF...</span>', true);
+    modal.style.display = "flex";
+
+    if (typeof pdfjsLib === "undefined") {
+        showPdfIframeFallback(url, "Built-in renderer unavailable — showing browser preview.");
+        return;
+    }
+
+    try {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        const loadingTask = pdfjsLib.getDocument({ url, withCredentials: false });
+        const doc = await loadingTask.promise;
+        if (token !== pdfState.renderToken) return;
+        pdfState.doc = doc;
+        pdfState.pageCount = doc.numPages;
+        updatePdfToolbar();
+        setPdfStatus("", false);
+        await renderAllPdfPages(token);
+    } catch (err) {
+        if (token !== pdfState.renderToken) return;
+        console.warn("PDF.js load failed, falling back to iframe:", err);
+        showPdfIframeFallback(url, "Direct preview blocked by file host — try browser preview or download.");
+    }
+}
+
+function showPdfIframeFallback(url, reason) {
+    const container = document.getElementById("pdfPagesContainer");
+    const fallback = document.getElementById("pdfFallbackFrame");
+    container.style.display = "none";
+    setPdfStatus(`<span>${escapeHtml(reason)}</span>`, true);
+    fallback.src = url;
+    fallback.style.display = "block";
+}
+
+async function renderAllPdfPages(token = pdfState.renderToken) {
+    const doc = pdfState.doc;
+    const container = document.getElementById("pdfPagesContainer");
+    const body = document.getElementById("pdfViewerBody");
+    if (!doc || !container || !body) return;
+
+    container.innerHTML = "";
+    const availW = Math.max(260, body.clientWidth - (window.innerWidth <= 768 ? 20 : 48));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    for (let num = 1; num <= doc.numPages; num++) {
+        if (token !== pdfState.renderToken) return;
+        const page = await doc.getPage(num);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const fitScale = Math.min(1.6, availW / baseViewport.width);
+        const viewport = page.getViewport({ scale: fitScale * pdfState.scale });
+
+        const wrap = document.createElement("div");
+        wrap.className = "pdf-page-wrap";
+        wrap.dataset.page = String(num);
+        wrap.style.width = `${Math.floor(viewport.width)}px`;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        wrap.appendChild(canvas);
+
+        const pTag = document.createElement("span");
+        pTag.className = "pdf-page-num-tag";
+        pTag.innerText = `${num}`;
+        wrap.appendChild(pTag);
+
+        container.appendChild(wrap);
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+    }
+}
+
+function changePdfPage(delta) {
+    if (!pdfState.pageCount) return;
+    const target = Math.min(pdfState.pageCount, Math.max(1, pdfState.currentPage + delta));
+    pdfState.currentPage = target;
+    updatePdfToolbar();
+    const wrap = document.querySelector(`#pdfPagesContainer .pdf-page-wrap[data-page="${target}"]`);
+    if (wrap) wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function adjustPdfZoom(delta) {
+    if (!pdfState.doc) return;
+    pdfState.scale = Math.min(2.4, Math.max(0.6, Number((pdfState.scale + delta).toFixed(2))));
+    updatePdfToolbar();
+    pdfState.renderToken++;
+    renderAllPdfPages(pdfState.renderToken);
+}
+
+function resetPdfZoom() {
+    if (!pdfState.doc) return;
+    pdfState.scale = 1;
+    updatePdfToolbar();
+    pdfState.renderToken++;
+    renderAllPdfPages(pdfState.renderToken);
+}
+
+function closePdfViewer() {
+    pdfState.renderToken++;
+    pdfState.doc = null;
+    const modal = document.getElementById("pdfViewerModal");
+    const container = document.getElementById("pdfPagesContainer");
+    const fallback = document.getElementById("pdfFallbackFrame");
+    container.innerHTML = "";
+    fallback.src = "about:blank";
+    fallback.style.display = "none";
+    modal.style.display = "none";
+}
+
+(function initPdfScrollTracker() {
+    const body = document.getElementById("pdfViewerBody");
+    if (!body) return;
+    body.addEventListener("scroll", () => {
+        if (!pdfState.pageCount) return;
+        const wraps = body.querySelectorAll(".pdf-page-wrap");
+        const mid = body.scrollTop + body.clientHeight * 0.35;
+        let active = 1;
+        wraps.forEach(w => {
+            if (w.offsetTop <= mid) active = Number(w.dataset.page || 1);
+        });
+        if (active !== pdfState.currentPage) {
+            pdfState.currentPage = active;
+            updatePdfToolbar();
+        }
+    }, { passive: true });
+})();
+
 document.addEventListener("keydown", (e) => {
+    const pdfModal = document.getElementById("pdfViewerModal");
+    const mediaModal = document.getElementById("mediaPlayerModal");
+    const lbModal = document.getElementById("imageLightbox");
+
     if (e.key === "Escape") {
-        const box = document.getElementById("imageLightbox");
-        if (box && box.style.display === "flex") { box.style.display = "none"; return; }
+        if (pdfModal && pdfModal.style.display === "flex") { closePdfViewer(); return; }
+        if (mediaModal && mediaModal.style.display === "flex") { closeMediaPlayer(); return; }
+        if (lbModal && lbModal.style.display === "flex") { closeLightbox(); return; }
         const cm = document.getElementById("confirmModal");
         if (cm && cm.style.display === "flex") { closeConfirmModal(); return; }
         const ci = document.getElementById("chatInfoModal");
@@ -1627,6 +2367,24 @@ document.addEventListener("keydown", (e) => {
         if (cg && cg.style.display === "flex") { closeCreateGroupModal(); return; }
         const sm = document.getElementById("settingsModal");
         if (sm && sm.style.display === "flex") { closeSettingsModal(); return; }
+    }
+
+    if (lbModal && lbModal.style.display === "flex") {
+        if (e.key === "+" || e.key === "=") { e.preventDefault(); adjustLightboxZoom(0.5); }
+        else if (e.key === "-") { e.preventDefault(); adjustLightboxZoom(-0.5); }
+        else if (e.key === "0") { e.preventDefault(); resetLightboxZoom(); }
+    } else if (mediaModal && mediaModal.style.display === "flex") {
+        if (e.key === " ") { e.preventDefault(); toggleMediaPlay(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); seekMediaBy(-10); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); seekMediaBy(10); }
+        else if (e.key === "m" || e.key === "M") toggleMediaMute();
+        else if (e.key === "f" || e.key === "F") toggleMediaFullscreen();
+    } else if (pdfModal && pdfModal.style.display === "flex") {
+        if (e.key === "ArrowLeft") changePdfPage(-1);
+        else if (e.key === "ArrowRight") changePdfPage(1);
+        else if (e.key === "+" || e.key === "=") { e.preventDefault(); adjustPdfZoom(0.2); }
+        else if (e.key === "-") { e.preventDefault(); adjustPdfZoom(-0.2); }
+        else if (e.key === "0") { e.preventDefault(); resetPdfZoom(); }
     }
 });
 
@@ -1964,16 +2722,37 @@ function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, 
     let bubbleClass = "msg";
 
     if (isImage) {
-        mediaContent = `<img src="${escapeHtml(msg)}" class="chatImgClickable" onclick="openLightbox('${escapeHtml(msg)}')" style="max-width:280px;border-radius:12px;display:block;margin-top:4px;cursor:zoom-in;">`;
+        mediaContent = `<img src="${escapeHtml(msg)}" class="chatImgClickable" data-src="${escapeHtml(msg)}" onclick="openLightbox(this.dataset.src)" style="max-width:280px;border-radius:12px;display:block;margin-top:4px;cursor:zoom-in;">`;
         bubbleClass = "msg msg-media-wrapper";
     } else if (isAudio) {
-        mediaContent = `<div class="voiceNoteCard">
-            <span class="voiceNoteIcon"><i class="fas fa-microphone"></i></span>
-            <audio controls preload="metadata" src="${escapeHtml(msg)}"></audio>
+        mediaContent = `<div class="cliqueAudioPlayer" data-voice="${isVoice ? '1' : '0'}">
+            <audio preload="metadata" src="${escapeHtml(msg)}"></audio>
+            <button type="button" class="audioPlayBtn" onclick="toggleInlineAudio(this)" aria-label="Play audio"><i class="fas fa-play"></i></button>
+            <div class="audioTrackCol">
+                <div class="audioTrackBar">
+                    <div class="audioPlayedFill"></div>
+                    <input type="range" class="audioSeekInput" min="0" max="1000" value="0" step="1" oninput="seekInlineAudio(this)" aria-label="Seek audio">
+                </div>
+                <div class="audioMetaRow">
+                    <span class="audioTypeTag"><i class="fas ${isVoice ? 'fa-microphone' : 'fa-music'}"></i> ${isVoice ? 'Voice note' : 'Audio'}</span>
+                    <span class="audioTimeText">0:00</span>
+                </div>
+            </div>
+            <button type="button" class="audioSpeedBtn" onclick="cycleInlineAudioSpeed(this)" title="Playback speed">1x</button>
         </div>`;
         bubbleClass = "msg msg-media-wrapper";
     } else if (isVideo) {
-        mediaContent = `<video controls style="max-width:280px;border-radius:12px;display:block;margin-top:4px;"><source src="${escapeHtml(msg)}"></video>`;
+        const vRaw = msg.split("/").pop().split("?")[0];
+        let vName = "Video";
+        try {
+            const uIdx = vRaw.indexOf("_");
+            vName = decodeURIComponent(uIdx !== -1 ? vRaw.substring(uIdx + 1) : vRaw) || "Video";
+        } catch (e) {}
+        mediaContent = `<button type="button" class="videoPreviewCard" data-url="${escapeHtml(msg)}" data-name="${escapeHtml(vName)}" onclick="openMediaPlayer(this.dataset.url, this.dataset.name)" aria-label="Play video">
+            <video muted playsinline preload="metadata" src="${escapeHtml(msg)}#t=0.1"></video>
+            <span class="videoPlayOverlay"><i class="fas fa-play"></i></span>
+            <span class="videoCardBadge"><i class="fas fa-film"></i> Play video</span>
+        </button>`;
         bubbleClass = "msg msg-media-wrapper";
     } else if (isDoc) {
         const rawName = msg.split("/").pop().split("?")[0];
@@ -1983,7 +2762,7 @@ function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, 
         try { fileName = decodeURIComponent(cleanNameString); } catch (e) {}
 
         const pdfIcon = `
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ff4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ff5b6e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                 <polyline points="14 2 14 8 20 8"></polyline>
                 <line x1="16" y1="13" x2="8" y2="13"></line>
@@ -1998,14 +2777,28 @@ function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, 
                 <line x1="16" y1="17" x2="8" y2="17"></line>
             </svg>`;
 
-        mediaContent = `
-            <a href="${escapeHtml(msg)}" target="_blank" rel="noopener noreferrer" class="doc-card">
-                <div class="doc-icon-frame">${isPdf ? pdfIcon : genericIcon}</div>
-                <div class="doc-meta">
-                    <div class="doc-name">${escapeHtml(fileName)}</div>
-                    <div class="doc-desc">Click to view/download</div>
-                </div>
-            </a>`;
+        if (isPdf) {
+            mediaContent = `
+                <div class="doc-card pdf-doc-card" role="button" tabindex="0" data-url="${escapeHtml(msg)}" data-name="${escapeHtml(fileName)}" onclick="openPdfViewer(this.dataset.url, this.dataset.name)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPdfViewer(this.dataset.url, this.dataset.name);}">
+                    <div class="doc-icon-frame pdf-icon-frame">${pdfIcon}</div>
+                    <div class="doc-meta">
+                        <div class="doc-name">${escapeHtml(fileName)}</div>
+                        <div class="doc-desc">Tap to open PDF viewer</div>
+                    </div>
+                    <a href="${escapeHtml(msg)}" target="_blank" rel="noopener noreferrer" download class="doc-dl-btn" onclick="event.stopPropagation()" title="Download PDF" aria-label="Download PDF">
+                        <i class="fas fa-download"></i>
+                    </a>
+                </div>`;
+        } else {
+            mediaContent = `
+                <a href="${escapeHtml(msg)}" target="_blank" rel="noopener noreferrer" class="doc-card">
+                    <div class="doc-icon-frame">${genericIcon}</div>
+                    <div class="doc-meta">
+                        <div class="doc-name">${escapeHtml(fileName)}</div>
+                        <div class="doc-desc">Click to view/download</div>
+                    </div>
+                </a>`;
+        }
         bubbleClass = "msg msg-media-wrapper";
     } else {
         mediaContent = `<div class="text">${escapeHtml(msg)}${edited ? '<span class="editedTag">(edited)</span>' : ''}</div>`;
@@ -2046,6 +2839,7 @@ function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, 
                 <div class="msgActions themActions">${reactBtn}${menuBtn}</div>
             </div>`;
     }
+    div.querySelectorAll(".cliqueAudioPlayer").forEach(wireInlineAudioCard);
     return div;
 }
 
