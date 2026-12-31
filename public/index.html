@@ -38,6 +38,7 @@
             </div>
 
             <div class="tabRow" role="tablist" aria-label="Filter chats">
+                <span id="tabThumb" class="tabThumb" aria-hidden="true"></span>
                 <button id="tabAllBtn" class="segTab active" type="button" role="tab" onclick="setDeckFilter('all')">All</button>
                 <button id="tabGroupsBtn" class="segTab" type="button" role="tab" onclick="setDeckFilter('groups')">Groups</button>
                 <button id="tabCliqueBtn" class="segTab" type="button" role="tab" onclick="setDeckFilter('clique')">
@@ -71,7 +72,9 @@
                 <span>Groups</span>
                 <button class="sectionAddBtn" type="button" onclick="openCreateGroupModal()" title="Create Group" aria-label="Create Group">+</button>
             </div>
-            <div id="groupList"></div>
+            <div id="groupList">
+                <div class="skelRow"><span class="skelAvatar skelSq"></span><span class="skelLines"><span class="skelBar w60"></span><span class="skelBar w35"></span></span></div>
+            </div>
 
             <div id="cliqueRequestsSection" style="display:none">
                 <div class="requestsHeader">
@@ -82,7 +85,11 @@
             </div>
 
             <div class="sectionLabel" id="cliqueSectionAnchor">Clique</div>
-            <div id="userList"></div>
+            <div id="userList">
+                <div class="skelRow"><span class="skelAvatar"></span><span class="skelLines"><span class="skelBar w55"></span><span class="skelBar w30"></span></span></div>
+                <div class="skelRow"><span class="skelAvatar"></span><span class="skelLines"><span class="skelBar w70"></span><span class="skelBar w40"></span></span></div>
+                <div class="skelRow"><span class="skelAvatar"></span><span class="skelLines"><span class="skelBar w45"></span><span class="skelBar w25"></span></span></div>
+            </div>
         </div>
     </aside>
 
@@ -1064,14 +1071,31 @@ function setDeckFilter(tab) {
     const sidebar = document.getElementById("sidebar");
     if (sidebar) sidebar.setAttribute("data-deck-filter", deckFilter);
     const map = { all: "tabAllBtn", groups: "tabGroupsBtn", clique: "tabCliqueBtn" };
+    const idxMap = { all: 0, groups: 1, clique: 2 };
     Object.values(map).forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.remove("active");
     });
     const activeBtn = document.getElementById(map[deckFilter] || "tabAllBtn");
     if (activeBtn) activeBtn.classList.add("active");
+    const thumb = document.getElementById("tabThumb");
+    if (thumb) thumb.style.transform = `translate3d(${(idxMap[deckFilter] || 0) * 100}%, 0, 0)`;
     const deckScroll = sidebar ? sidebar.querySelector(".deckScroll") : null;
     if (deckScroll) deckScroll.scrollTop = 0;
+}
+
+function showChatSkeleton() {
+    const chat = document.getElementById("chat");
+    if (!chat) return;
+    chat.innerHTML = `
+        <div class="chatSkeleton" aria-hidden="true">
+            <div class="skelMsg left"><span class="skelBubble w48"></span></div>
+            <div class="skelMsg right"><span class="skelBubble w34"></span></div>
+            <div class="skelMsg left"><span class="skelBubble w62"></span></div>
+            <div class="skelMsg right"><span class="skelBubble w42"></span></div>
+            <div class="skelMsg left"><span class="skelBubble w28"></span></div>
+        </div>
+    `;
 }
 
 function scrollChatToBottom() {
@@ -1092,7 +1116,7 @@ function switchToGeneral() {
     isDM = false; isGroup = false; dmTarget = ""; groupTargetId = ""; groupTargetName = "";
     currentRoom = "general"; lastDateLabel = ""; isRemoteTyping = false;
     closeChatSearch();
-    document.getElementById("chat").innerHTML = "";
+    showChatSkeleton();
     document.getElementById("chatHeaderName").innerText = "General";
     document.getElementById("chatHeaderStatus").innerText = "Public channel";
     document.getElementById("chatInfoBtn").style.display = "none";
@@ -1111,7 +1135,7 @@ function openDM(target, el) {
     isDM = true; isGroup = false; dmTarget = target; groupTargetId = ""; groupTargetName = "";
     lastDateLabel = ""; isRemoteTyping = false;
     closeChatSearch();
-    document.getElementById("chat").innerHTML = "";
+    showChatSkeleton();
     document.getElementById("chatHeaderName").innerText = target;
     document.getElementById("chatInfoBtn").style.display = "flex";
     const contact = contactsCache.find(c => c.username === target);
@@ -1137,7 +1161,7 @@ function openGroup(group, el) {
     currentRoom = `group_${groupTargetId}`;
     lastDateLabel = ""; isRemoteTyping = false;
     closeChatSearch();
-    document.getElementById("chat").innerHTML = "";
+    showChatSkeleton();
     document.getElementById("chatHeaderName").innerText = group.name;
     document.getElementById("chatHeaderStatus").innerText = `${(group.members || []).length} member${(group.members || []).length === 1 ? "" : "s"}`;
     document.getElementById("chatInfoBtn").style.display = "flex";
@@ -2519,10 +2543,13 @@ socket.on("loadMessages", (messages) => {
     chat.innerHTML = "";
     lastDateLabel = "";
     oldestMessageTime = messages.length > 0 ? messages[0].time : null;
-    messages.forEach((data) => {
+    const staggerStart = Math.max(0, messages.length - 8);
+    messages.forEach((data, idx) => {
         const t = new Date(data.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         insertDateDivider(getDateLabel(data.time));
-        renderMessage(data.name, data.msg, data.name === username, t, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta);
+        const shouldAnimate = idx >= staggerStart;
+        const delayMs = shouldAnimate ? (idx - staggerStart) * 24 : 0;
+        renderMessage(data.name, data.msg, data.name === username, t, data._id, data.avatar, data.edited, data.reactions, data.replyTo, data.seenBy, data.type, data.callMeta, shouldAnimate, delayMs);
     });
     renderLoadOlderButton();
     scrollChatToBottom();
@@ -2748,8 +2775,12 @@ function buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, 
     return div;
 }
 
-function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta) {
+function renderMessage(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta, animate = true, delayMs = 0) {
     const div = buildMessageNode(name, msg, isMe, time, id, avatar, edited, reactions, replyTo, seenBy, type, callMeta);
+    if (animate) {
+        div.classList.add("msgEnter");
+        if (delayMs > 0) div.style.animationDelay = `${delayMs}ms`;
+    }
     const chat = document.getElementById("chat");
     const isAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 120;
     chat.appendChild(div);
@@ -3827,9 +3858,10 @@ function scrollToMessage(id) {
 // ── TYPING ──
 let typingTimeout;
 socket.on("userTyping", (data) => {
+    const dots = `<span class="typingDots" aria-hidden="true"><span></span><span></span><span></span></span>`;
     if (isGroup && data.groupId && groupTargetId === data.groupId) {
         isRemoteTyping = true;
-        document.getElementById("chatHeaderStatus").innerText = `${data.from} is typing...`;
+        document.getElementById("chatHeaderStatus").innerHTML = `${escapeHtml(data.from)} is typing ${dots}`;
         clearTimeout(typingTimeout);
         typingTimeout = setTimeout(() => {
             isRemoteTyping = false;
@@ -3841,7 +3873,7 @@ socket.on("userTyping", (data) => {
     }
     if (isDM && dmTarget === data.from && !data.groupId) {
         isRemoteTyping = true;
-        document.getElementById("chatHeaderStatus").innerText = "typing...";
+        document.getElementById("chatHeaderStatus").innerHTML = `typing ${dots}`;
         clearTimeout(typingTimeout);
         typingTimeout = setTimeout(() => {
             isRemoteTyping = false;
